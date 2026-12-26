@@ -1,239 +1,271 @@
-import { onUnmounted, ref, type Ref } from 'vue';
+import { computed, onUnmounted, ref, shallowRef, watch, type Ref } from 'vue';
 import { importUmdPackage } from '@/api/dashboard-functions';
-import { loadUMDComponent } from '@/utils/umd/loader';
 import { clearDynamicRoutesCache } from '@/router/routes';
-import type { AnalyzedLibrary } from './types';
+import { showcaseUrl } from '@/utils/umd/showcase';
+import { remoteLibraries } from '@/utils/umd/state';
+import { demoLabels, labelSlots } from '@/views/umd-showcase/legacy-demo';
+import { moduleRows } from './modules';
+import sampleStyles from './sandbox-example.css?raw';
+import runtime from './sandbox-runtime.js?raw';
+import { checkDependencies, externalNames, moduleKeyFor } from './packageChecks';
+import type { AnalyzedLibrary, SourceKind, WizardProps } from './types';
 
-export function useUmdAnalysis(isModalOpen: Ref<boolean>, onImported: () => Promise<void>) {
-  let analysisGeneration = 0;
-  onUnmounted(() => {
-    analysisGeneration++;
-  });
-  const analyzedLibraries = ref<AnalyzedLibrary[]>([]);
+const maxBytes = 50 * 1024 * 1024;
+const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 
+// Only the local bridge is part of the document. Files are sent over a private port.
+const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+const sandboxDocument = `<!doctype html><html lang="zh-CN"><head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<style>
+*{box-sizing:border-box}body{margin:0;color:#171923;font:14px/1.5 system-ui,sans-serif}
+button,input,select{font:inherit}button{cursor:pointer}html.dark{color-scheme:dark}html.dark body{color:#f8f7f2}
+</style></head><body><div class="kivii-demo-lib-wrapper"><div id="preview"></div></div>
+<script nonce="${nonce}">${runtime}</script></body></html>`;
+
+async function download(address: string, signal: AbortSignal) {
+  let url: URL;
+  try {
+    url = new URL(address, location.href);
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password || !address.trim()) throw new Error();
+  } catch {
+    throw new Error('请输入 HTTP 或 HTTPS 地址，链接中不能包含用户名或密码。');
+  }
+  const response = await fetch(url, {
+    credentials: 'omit', referrerPolicy: 'no-referrer', signal, mode: 'cors',
+  }).catch(() => { throw new Error('无法读取文件，请检查网络和跨域访问权限（CORS），或下载后从本地选择。'); });
+  if (!response.ok) throw new Error(`下载失败（HTTP ${response.status}），请检查地址和访问权限。`);
+  if (Number(response.headers.get('content-length')) > maxBytes) throw new Error('文件不能超过 50 MB。');
+  const name = url.pathname.split('/').pop() || 'remote';
+  return new File([await response.blob()], /\.js$/i.test(name) ? name : name + '.umd.js', { type: 'text/javascript' });
+}
+
+export function useUmdAnalysis(open: Ref<boolean>, props: WizardProps) {
+  const step = ref(1);
+  const source = ref<SourceKind>('file');
   const remoteUrl = ref('');
-  const fileInput = ref<HTMLInputElement | null>(null);
-  const isProcessing = ref(false);
+  const busy = ref(false);
+  const error = ref('');
+  const file = shallowRef<File>();
+  const lib = shallowRef<AnalyzedLibrary>();
+  const version = ref('');
+  const moduleKey = ref('');
+  const externals = ref<string[]>([]);
+  const selected = ref<string[]>([]);
+  const confirmed = ref(false);
+  const active = ref('');
+  const previewStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const failedPreviews = ref(new Set<string>());
+  const frameVisible = ref(false);
+  const imported = ref(0);
+  let generation = 0;
+  let port: MessagePort | undefined;
+  let controller: AbortController | undefined;
+  let payload: {
+    code: string; vue: string; name: string; echarts?: string;
+    sample?: { labels: Map<string, string>; slots: string; styles: string };
+  } | undefined;
+  let timer: number | undefined;
+  let request = 0;
+  const example = computed(() => source.value === 'example');
+  const installed = computed(() => source.value === 'installed');
+  const available = computed(() => lib.value?.components.filter(item => item.available) ?? []);
+  const dependencies = computed(() => lib.value ? checkDependencies(lib.value, externals.value) : []);
+  const matching = computed(() => props.versions.filter(item =>
+    item.module_key?.toLowerCase() === moduleKey.value.trim().toLowerCase()));
+  const current = computed(() => matching.value.find(item => item.is_current));
+  const collisions = computed(() => {
+    if (!lib.value || example.value || installed.value) return [];
+    const others = moduleRows(props.versions, remoteLibraries.value).filter(row =>
+      (row.current || row.runtime?.status === 'success') && row.moduleKey.toLowerCase() !== moduleKey.value.toLowerCase());
+    const taken = new Set(others.flatMap(row => row.components.map(item => item.name)));
+    return available.value.filter(item => taken.has(item.name)).map(item => item.name);
+  });
+  const conflict = computed(() => {
+    if (!lib.value || example.value || installed.value) return '';
+    if (!moduleKey.value) return '清单缺少有效的模块标识，请修正 libName 后重试。';
+    if (!/^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(version.value)) {
+      return '请填写版本号，以字母或数字开头，最长 64 个字符。';
+    }
+    if (matching.value.some(item => item.version?.toLowerCase() === version.value.toLowerCase())) {
+      return `版本 ${version.value} 已存在，请修改版本号或选择其他文件。`;
+    }
+    if (collisions.value.length) return '组件名称已被其他模块使用，请重命名后重新打包。' + collisions.value.join('、');
+    const failed = selected.value.filter(name => failedPreviews.value.has(name));
+    if (step.value === 3 && failed.length) return '所选组件预览失败，请重新预览或取消勾选。' + failed.join('、');
+    if (dependencies.value.some(item => item.blocking)) return '请补齐缺少的依赖或修正版本后重新打包。';
+    return '';
+  });
+  const canFinish = computed(() => !installed.value && !busy.value && !conflict.value
+    && selected.value.length > 0 && selected.value.length <= 100
+    && previewStatus.value === 'ready' && (example.value || confirmed.value) && step.value === 3);
 
-  // 已勾选的组件名称集合（默认全选）
-  const selectedComponents = ref<Set<string>>(new Set());
-
-  function initSelectedComponents(lib: AnalyzedLibrary) {
-    const keys =
-      lib.componentsDetailed?.map((c: any) => c.name as string) ?? lib.componentKeys ?? [];
-    selectedComponents.value = new Set(keys);
+  function dispose() {
+    generation++;
+    clearTimeout(timer);
+    controller?.abort();
+    controller = undefined;
+    port?.close();
+    port = undefined;
+    payload = undefined;
+    frameVisible.value = false;
+    busy.value = false;
   }
 
-  function toggleComponent(compName: string) {
-    const s = selectedComponents.value;
-    if (s.has(compName)) {
-      s.delete(compName);
-    } else {
-      s.add(compName);
-    }
-    // 触发响应式更新
-    selectedComponents.value = new Set(s);
+  function reset() {
+    dispose();
+    step.value = 1;
+    source.value = 'file';
+    file.value = lib.value = undefined;
+    version.value = moduleKey.value = active.value = error.value = '';
+    selected.value = [];
+    failedPreviews.value.clear();
+    externals.value = [];
+    confirmed.value = false;
+    previewStatus.value = 'idle';
+    imported.value = 0;
   }
 
-  const openModal = () => {
-    isModalOpen.value = true;
-  };
-
-  const closeModal = () => {
-    analysisGeneration++;
-    isProcessing.value = false;
-    selectedComponents.value = new Set();
-    isModalOpen.value = false;
-    remoteUrl.value = '';
-    analyzedLibraries.value = []; // 关闭弹窗时清空当前的分析结果
-    if (fileInput.value) {
-      fileInput.value.value = '';
-    }
-  };
-
-  const triggerFileInput = () => {
-    fileInput.value?.click();
-  };
-
-  // 工具方法：动态加载并分析 UMD 文件
-  const analyzeUmdScript = async (url: string, name: string): Promise<AnalyzedLibrary> => {
-    const component = await loadUMDComponent(url);
-    if (!component || typeof component !== 'object') {
-      throw new Error('无法读取 UMD 导出对象，请确认文件符合 UMD 接入规范。');
-    }
-    const manifest = component.manifest ?? {};
-    return {
-      name: manifest.zhName || manifest.libName || manifest.name || name,
-      url: url.startsWith('blob:') ? '本地文件' : url,
-      status: 'success',
-      manifest,
-      componentsDetailed: component.componentsDetailed ?? manifest.componentsDetailed,
-      componentsMap: component.componentsMap ?? manifest.componentsMap,
-      componentKeys: Object.keys(component),
-      versionOverride: String(manifest.version || ''),
-    };
-  };
-
-  const addAnalyzingCard = (name: string, url: string, file?: File) => {
-    const lib: AnalyzedLibrary = {
-      name,
-      url,
-      status: 'loading',
-      rawFile: file,
-      isUploading: false,
-    };
-    // 每次分析清空历史，只保留当前最新的一条记录
-    analyzedLibraries.value = [lib];
-    // 返回插入到响应式数组中的代理对象，以确保后续的 Object.assign 能够触发视图更新
-    return analyzedLibraries.value[0];
-  };
-
-  const updateAnalyzingCard = (lib: AnalyzedLibrary, updates: Partial<AnalyzedLibrary>) => {
-    Object.assign(lib, updates);
-  };
-
-  const handleReadRemoteUrl = async () => {
-    if (!remoteUrl.value.trim()) {
-      alert('请输入有效的远程 URL');
+  function fail(message: string) {
+    clearTimeout(timer);
+    if (lib.value) {
+      previewStatus.value = 'error';
+      failedPreviews.value.add(active.value);
+      error.value = '预览失败，请检查组件依赖和参数。' + message;
       return;
     }
+    dispose();
+    const missing = externals.value.filter(item => !['vue', 'echarts'].includes(item.toLowerCase()));
+    error.value = missing.length ? `缺少依赖 ${missing.join('、')}。${message}` : message;
+  }
 
-    const url = remoteUrl.value.trim();
-    const name =
-      url
-        .split('/')
-        .pop()
-        ?.replace(/(\.umd)?(\.min)?\.jsw?$/i, '') || 'Unknown';
+  function preview(name: string) {
+    if (!port || busy.value) return;
+    step.value = 3;
+    active.value = name;
+    error.value = '';
+    previewStatus.value = 'loading';
+    clearTimeout(timer);
+    timer = window.setTimeout(() => fail('组件挂载超时。'), 10000);
+    port.postMessage({ request: ++request, name, dark: document.documentElement.classList.contains('dark') });
+  }
 
-    const generation = ++analysisGeneration;
-    isProcessing.value = true;
-    const card = addAnalyzingCard(name, url);
-
-    try {
-      const result = await analyzeUmdScript(url, name);
-      if (generation !== analysisGeneration) return;
-      updateAnalyzingCard(card, result);
-      initSelectedComponents(analyzedLibraries.value[0]);
-    } catch (error: any) {
-      if (generation !== analysisGeneration) return;
-      updateAnalyzingCard(card, {
-        status: 'error',
-        error: error.message || '分析失败',
-      });
-    } finally {
-      if (generation === analysisGeneration) isProcessing.value = false;
-    }
-  };
-
-  const handleFileUpload = async (event: Event) => {
-    const target = event.target as HTMLInputElement;
-    if (!target.files || target.files.length === 0) return;
-
-    const file = target.files[0];
-    const name = file.name.replace(/(\.umd)?(\.min)?\.jsw?$/i, '');
-
-    // 创建本地 URL
-    const url = URL.createObjectURL(file);
-
-    const generation = ++analysisGeneration;
-    isProcessing.value = true;
-    const card = addAnalyzingCard(name, '本地文件: ' + file.name, file);
-
-    try {
-      const result = await analyzeUmdScript(url, name);
-      if (generation !== analysisGeneration) return;
-      // 更新本地文件标识
-      result.url = '本地文件: ' + file.name;
-      updateAnalyzingCard(card, result);
-      initSelectedComponents(analyzedLibraries.value[0]);
-    } catch (error: any) {
-      if (generation !== analysisGeneration) return;
-      updateAnalyzingCard(card, {
-        status: 'error',
-        error: error.message || '分析失败',
-      });
-    } finally {
-      URL.revokeObjectURL(url);
-      if (generation === analysisGeneration) isProcessing.value = false;
-      // 重置 input
-      if (fileInput.value) fileInput.value.value = '';
-    }
-  };
-
-  const uploadAnalyzedFile = async (lib: AnalyzedLibrary) => {
-    if (lib.isUploading) return;
-    const generation = analysisGeneration;
-    const selected = selectedComponents.value;
-    if (selected.size === 0) {
-      alert('请至少勾选一个组件');
-      return;
-    }
-
-    const components = (lib.componentsDetailed ?? []).filter((comp: any) =>
-      selected.has(comp.name as string)
-    );
-    const version = String(lib.versionOverride || lib.manifest?.version || '').trim();
-    if (!version) {
-      alert('请输入版本号');
-      return;
-    }
-    const sourceModule = String(lib.manifest?.libName || lib.manifest?.name || lib.name)
-      .trim()
-      .replace(/[^A-Za-z0-9._-]+/g, '-')
-      .replace(/^-+|-+$/g, '');
-
-    updateAnalyzingCard(lib, { isUploading: true });
-
-    try {
-      let file = lib.rawFile;
-      if (!file) {
-        const response = await fetch(lib.url);
-        if (!response.ok) throw new Error(`下载远程文件失败（HTTP ${response.status}）`);
-        file = new File([await response.blob()], `${sourceModule}-${version}.umd.js`, {
-          type: 'text/javascript',
-        });
+  function frameLoaded(event: Event) {
+    const frame = event.target as HTMLIFrameElement;
+    if (!payload || !frame.isConnected || !frame.contentWindow) return;
+    const id = generation;
+    const channel = new MessageChannel();
+    port = channel.port1;
+    port.onmessage = ({ data }) => {
+      if (id !== generation || !open.value) return;
+      if (data.type === 'analyzed' && !lib.value) {
+        clearTimeout(timer);
+        const info: AnalyzedLibrary = data.library;
+        lib.value = info;
+        moduleKey.value = moduleKeyFor(info);
+        version.value = String(info.manifest.version ?? '').trim();
+        active.value = (installed.value && props.componentName) || (example.value && 'HostInteractionDemo')
+          || available.value[0]?.name || '';
+        if (example.value) selected.value = available.value.map(item => item.name);
+        busy.value = false;
+        if (installed.value) preview(active.value);
+        else step.value = 2;
+      } else if (data.type === 'error' && (!lib.value || data.request === request)) {
+        fail(data.message);
+      } else if (data.type === 'rendered' && data.request === request) {
+        clearTimeout(timer);
+        if (previewStatus.value !== 'loading') return;
+        failedPreviews.value.delete(active.value);
+        previewStatus.value = 'ready';
       }
-      const result = await importUmdPackage({
-        file,
-        manifest: { ...(lib.manifest ?? {}), version },
-        components,
-        moduleKey: sourceModule,
-        name: String(lib.manifest?.zhName || lib.name),
-        version,
-      });
-      clearDynamicRoutesCache();
-      await onImported();
-      if (generation !== analysisGeneration) return;
-      alert(
-        `已保存 ${file.name}，并将 ${result.imported} 个组件导入功能列表。当前版本：${result.version}`
-      );
-      closeModal();
-    } catch (error: any) {
-      if (generation !== analysisGeneration) return;
-      updateAnalyzingCard(lib, { isUploading: false });
-      alert('导入失败：' + (error?.message ?? '未知错误'));
-      return;
+    };
+    frame.contentWindow.postMessage(payload, '*', [channel.port2]);
+    payload = undefined;
+  }
+
+  async function analyze(kind: SourceKind, input?: File) {
+    if (busy.value || !open.value) return;
+    reset();
+    source.value = kind;
+    busy.value = true;
+    const id = generation;
+    controller = new AbortController();
+    timer = window.setTimeout(() => fail('读取超时，请检查网络或重新选择文件。'), 20000);
+    try {
+      const address = kind === 'example' ? showcaseUrl : kind === 'installed' ? props.sourceUrl : remoteUrl.value;
+      const raw = input ?? await download(address ?? '', controller.signal);
+      if (id !== generation) return;
+      if (!/\.js$/i.test(raw.name)) throw new Error('请选择 .js 格式的 UMD 文件。');
+      if (!raw.size || raw.size > maxBytes) throw new Error('文件不能为空，也不能超过 50 MB。');
+      const [code, vue] = await Promise.all([raw.text(), import('vue/dist/vue.runtime.global.prod.js?raw')]);
+      if (id !== generation) return;
+      if (/^\s*</.test(code)) throw new Error('地址返回了网页，请改用 UMD 文件的直链。');
+      file.value = raw;
+      externals.value = externalNames(code);
+      // Keep the charting library out of the network path for Vue-only files.
+      const charts = /\becharts\b/i.test(code) ? await import('echarts/dist/echarts.min.js?raw') : undefined;
+      if (id !== generation) return;
+      payload = {
+        code, vue: vue.default, echarts: charts?.default, name: raw.name.replace(/(\.umd)?\.js$/i, ''),
+        sample: example.value ? { labels: demoLabels, slots: labelSlots, styles: sampleStyles } : undefined,
+      };
+      frameVisible.value = true;
+    } catch (e) {
+      if (id === generation) fail(reason(e));
     }
-    updateAnalyzingCard(lib, { isUploading: false });
-  };
+  }
+
+  async function finish() {
+    if (!canFinish.value || !lib.value || !file.value) return;
+    const components = available.value.filter(row => selected.value.includes(row.name));
+    if (!components.length) return;
+    const id = generation;
+    busy.value = true;
+    error.value = '';
+    try {
+      if (example.value) {
+        imported.value = components.length;
+      } else {
+        const result = await importUmdPackage({
+          file: file.value, components: components.map(({ name, zhName, icon, description }) => ({ name, zhName, icon, description })),
+          manifest: { ...lib.value.manifest, version: version.value }, moduleKey: moduleKey.value,
+          name: String(lib.value.manifest.zhName || lib.value.name), version: version.value,
+        });
+        clearDynamicRoutesCache();
+        if (id !== generation) return;
+        imported.value = result.imported;
+        version.value = result.version;
+      }
+      dispose();
+      step.value = 4;
+      if (!example.value) {
+        const finished = generation;
+        try {
+          await props.onImported();
+        } catch {
+          if (generation === finished) error.value = '接入成功，列表刷新失败，请手动刷新。';
+        }
+      }
+    } catch (e) {
+      if (id === generation) {
+        busy.value = false;
+        error.value = '接入失败，' + reason(e);
+      }
+    }
+  }
+
+  watch(open, visible => {
+    reset();
+    remoteUrl.value = '';
+    if (visible && props.sourceUrl) void analyze('installed');
+  }, { immediate: true });
+  onUnmounted(dispose);
 
   return {
-    analyzedLibraries,
-    remoteUrl,
-    fileInput,
-    isProcessing,
-    selectedComponents,
-    openModal,
-    closeModal,
-    triggerFileInput,
-    analyzeUmdScript,
-    addAnalyzingCard,
-    updateAnalyzingCard,
-    handleReadRemoteUrl,
-    handleFileUpload,
-    uploadAnalyzedFile,
-    initSelectedComponents,
-    toggleComponent,
-    isModalOpen,
+    step, example, installed, remoteUrl, error, busy, file, lib, moduleKey, version, selected,
+    dependencies, active, available, confirmed, current, conflict, canFinish, imported, failedPreviews,
+    sandboxDocument, frameVisible, frameLoaded, previewStatus, preview, analyze, reset, finish,
   };
 }

@@ -33,6 +33,9 @@
     <button v-if="events.length > limit" class="history-more" :aria-expanded="expanded" @click="expanded = !expanded">
       {{ expanded ? '收起' : '查看全部 ' + events.length + ' 条' }}
     </button>
+    <RouterLink v-if="lab" to="/runtime-monitor" class="monitor-link">
+      查看运行时监控 <i class="fas fa-arrow-right" aria-hidden="true" />
+    </RouterLink>
   </section>
 </template>
 
@@ -45,6 +48,8 @@
   button { min-height: 32px; }
   button:hover, .history-more, i { color: var(--hub-accent); }
   .history-more { display: block; margin: 6px auto 0; }
+  .monitor-link { display: inline-flex; align-items: center; gap: 10px; font-weight: 550; font-size: 14px; color: var(--hub-accent); min-height: 40px; margin-top: 10px; }
+  .monitor-link:hover { text-decoration: underline; text-underline-offset: 4px; }
   ol.expanded { max-height: 380px; overflow-y: auto; }
   li { font-size: 14px; min-height: 44px; padding: 8px 0; line-height: 1.55; }
   i { font-size: 13px; width: 18px; flex-shrink: 0; }

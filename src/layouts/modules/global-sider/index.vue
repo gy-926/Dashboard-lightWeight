@@ -20,7 +20,7 @@
     const system: MenuItem[] = [];
     for (const item of store.visibleMenuList) {
       if (item.path === '/system') system.push(item);
-      else if (['/home', '/runtime-lab', '/umd-showcase'].includes(item.path)) entries.push(item);
+      else if (['/home', '/runtime-lab', '/umd-showcase', '/runtime-monitor'].includes(item.path)) entries.push(item);
       else if (['/umd-management', '/umd-menu-config'].includes(item.path) || item.meta?.umdLibrary) modules.push(item);
       else pages.push(item);
     }

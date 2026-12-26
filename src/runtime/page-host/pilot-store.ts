@@ -5,15 +5,20 @@ import { createPageInstanceKey } from './identity';
 import type { PageDescriptor, PageDestroyReason, PageIdentityQuery } from './types';
 import { resolveFunctionAccessPayload, type FunctionAccessPayload } from './function-access';
 import { destroyHostedPageLifecycle, setHostedPageLifecycleActive } from './lifecycle';
-import { pageHostDiagnostics } from './diagnostics';
+import { pageHostDiagnostics, type PageHostDiagnosticInput } from './diagnostics';
+import { useRuntimeMonitor } from '@/store/modules/runtime-monitor';
+import { PAGE_HOST_RESIDENT_LIMIT } from './types';
 
-export const PAGE_HOST_RESIDENT_LIMIT = 15;
+export { PAGE_HOST_RESIDENT_LIMIT };
 
 class PageHostCapacityError extends Error {}
 
 export interface PageHostPilotRoute {
   path: string;
+  /** 保留原始导航地址，不进入描述符、实例键或监控事件。 */
+  fullPath?: string;
   name?: string | symbol | null;
+  title?: string;
   kvid?: string;
   query?: PageIdentityQuery;
   /** 路由层已经从菜单数据解析出的 Handler；空字符串也是一个有效结果。 */
@@ -48,7 +53,10 @@ export type UmdRegistrationBridge = (
 ) => Promise<boolean>;
 
 export const usePageHostPilotStore = defineStore('page-host-pilot', () => {
+  const { capture } = useRuntimeMonitor();
   const pages = ref<Map<string, HostedPilotPageRecord>>(new Map());
+  // 以实际驻留对象为键，关闭后重建的同名实例不继承旧 URL。
+  const navigationPaths = new WeakMap<HostedPilotPageRecord, string>();
   const activeInstanceKey = ref<string | null>(null);
   const blockedPath = ref<string | null>(null);
   const capacityWarning = ref(false);
@@ -118,7 +126,7 @@ export const usePageHostPilotStore = defineStore('page-host-pilot', () => {
     if (existing) {
       resolvingPath.value = null;
       resolvingInstanceKey.value = null;
-      activate(instanceKey, route.path);
+      activate(instanceKey, route);
       return true;
     }
 
@@ -131,19 +139,31 @@ export const usePageHostPilotStore = defineStore('page-host-pilot', () => {
   function deactivateAll(): void {
     pages.value.forEach(page => {
       page.active = false;
+      capture.setActive(page.instanceKey, false);
       setHostedPageLifecycleActive(page.instanceKey, false);
     });
     activeInstanceKey.value = null;
     claimedPath.value = null;
   }
 
-  function activate(instanceKey: string, path: string, now = Date.now()): void {
+  function getNavigationPath(instanceKey: string): string | undefined {
+    const page = pages.value.get(instanceKey);
+    return page && navigationPaths.get(page);
+  }
+
+  function activate(
+    instanceKey: string,
+    { path, fullPath }: Pick<PageHostPilotRoute, 'path' | 'fullPath'>,
+    now = Date.now()
+  ): void {
     pages.value.forEach((page, key) => {
       page.active = key === instanceKey;
+      capture.setActive(key, page.active, now);
       setHostedPageLifecycleActive(key, key === instanceKey);
     });
     const page = pages.value.get(instanceKey);
     if (!page) return;
+    if (fullPath) navigationPaths.set(page, fullPath);
     page.activatedAt = now;
     activeInstanceKey.value = instanceKey;
     claimedPath.value = path;
@@ -153,7 +173,7 @@ export const usePageHostPilotStore = defineStore('page-host-pilot', () => {
     descriptor: PageDescriptor,
     src: string,
     now = Date.now(),
-    details: Pick<HostedPilotPageRecord, 'componentTag' | 'scriptPath'> = {}
+    details: Pick<HostedPilotPageRecord, 'componentTag' | 'scriptPath'> & Pick<PageHostPilotRoute, 'title' | 'fullPath'> = {}
   ): string {
     const instanceKey = createPageInstanceKey(descriptor);
     const existing = pages.value.get(instanceKey);
@@ -172,7 +192,10 @@ export const usePageHostPilotStore = defineStore('page-host-pilot', () => {
       createdAt: existing?.createdAt ?? now,
       activatedAt: now,
     });
-    activate(instanceKey, descriptor.path, now);
+    capture.create(instanceKey, {
+      source: 'host', type: descriptor.type, path: descriptor.path, title: details.title || descriptor.path,
+    }, now);
+    activate(instanceKey, { path: descriptor.path, fullPath: details.fullPath }, now);
     return instanceKey;
   }
 
@@ -197,6 +220,9 @@ export const usePageHostPilotStore = defineStore('page-host-pilot', () => {
     const descriptorBase = createDescriptorBase(route);
     const requestedInstanceKey = createPageInstanceKey(descriptorBase);
     const startedAt = Date.now();
+    function record(input: PageHostDiagnosticInput) {
+      capture.diagnostic(requestedInstanceKey, pageHostDiagnostics.record(input), route.title);
+    }
     try {
       const [{ getGlobalConfig }, { shouldPilotPageHostKvid }] = await Promise.all([
         import('@/router/routes'),
@@ -215,7 +241,7 @@ export const usePageHostPilotStore = defineStore('page-host-pilot', () => {
         return false;
       }
 
-      pageHostDiagnostics.record({
+      record({
         ...diagnosticBase(route),
         event: 'resolve-start',
         timestamp: startedAt,
@@ -223,8 +249,8 @@ export const usePageHostPilotStore = defineStore('page-host-pilot', () => {
 
       const existing = pages.value.get(requestedInstanceKey);
       if (existing) {
-        activate(requestedInstanceKey, route.path);
-        pageHostDiagnostics.record({
+        activate(requestedInstanceKey, route);
+        record({
           ...diagnosticBase(route),
           event: 'hosted',
           pageType: existing.descriptor.type,
@@ -247,7 +273,7 @@ export const usePageHostPilotStore = defineStore('page-host-pilot', () => {
         accessPayload = response.data;
       }
       if (generation !== resolveGeneration) {
-        pageHostDiagnostics.record({
+        record({
           ...diagnosticBase(route),
           event: 'cancelled',
           durationMs: Date.now() - startedAt,
@@ -257,7 +283,7 @@ export const usePageHostPilotStore = defineStore('page-host-pilot', () => {
 
       const resolved = resolveFunctionAccessPayload(accessPayload, config, window.location.origin);
       if (!resolved) {
-        pageHostDiagnostics.record({
+        record({
           ...diagnosticBase(route),
           event: 'fallback',
           durationMs: Date.now() - startedAt,
@@ -272,7 +298,7 @@ export const usePageHostPilotStore = defineStore('page-host-pilot', () => {
       if (resolved.type === 'umd') {
         const registered = await ensureUmdRegistered(src, resolved.scriptPath);
         if (generation !== resolveGeneration) {
-          pageHostDiagnostics.record({
+          record({
             ...diagnosticBase(route),
             event: 'cancelled',
             pageType: resolved.type,
@@ -281,7 +307,7 @@ export const usePageHostPilotStore = defineStore('page-host-pilot', () => {
           return false;
         }
         if (!registered) {
-          pageHostDiagnostics.record({
+          record({
             ...diagnosticBase(route),
             event: 'fallback',
             pageType: resolved.type,
@@ -292,10 +318,12 @@ export const usePageHostPilotStore = defineStore('page-host-pilot', () => {
           return false;
         }
         hostResolvedPage({ ...descriptor, type: resolved.type }, src, Date.now(), {
+          title: route.title,
+          fullPath: route.fullPath,
           componentTag: resolved.componentTag,
           scriptPath: resolved.scriptPath,
         });
-        pageHostDiagnostics.record({
+        record({
           ...diagnosticBase(route),
           event: 'hosted',
           pageType: resolved.type,
@@ -305,8 +333,11 @@ export const usePageHostPilotStore = defineStore('page-host-pilot', () => {
         return true;
       }
 
-      hostResolvedPage({ ...descriptor, type: resolved.type }, src);
-      pageHostDiagnostics.record({
+      hostResolvedPage({ ...descriptor, type: resolved.type }, src, Date.now(), {
+        title: route.title,
+        fullPath: route.fullPath,
+      });
+      record({
         ...diagnosticBase(route),
         event: 'hosted',
         pageType: resolved.type,
@@ -321,12 +352,13 @@ export const usePageHostPilotStore = defineStore('page-host-pilot', () => {
           return false;
         }
         if (error instanceof UmdLoadError) {
+          capture.umdFailed(route.path, route.title, Date.now() - startedAt);
           deactivateAll();
           blockedPath.value = route.path;
           loadError.value = { path: route.path, message: error.message };
           return false;
         }
-        pageHostDiagnostics.record({
+        record({
           ...diagnosticBase(route),
           event: 'fallback',
           durationMs: Date.now() - startedAt,
@@ -377,6 +409,7 @@ export const usePageHostPilotStore = defineStore('page-host-pilot', () => {
         pageType: page.descriptor.type,
         destroyReason: reason,
       });
+      capture.destroy(key, reason);
       destroyHostedPageLifecycle(key, reason);
       pages.value.delete(key);
     });
@@ -407,8 +440,10 @@ export const usePageHostPilotStore = defineStore('page-host-pilot', () => {
         pageType: page.descriptor.type,
         destroyReason: reason,
       });
+      capture.destroy(page.instanceKey, reason);
       destroyHostedPageLifecycle(page.instanceKey, reason);
     });
+    if (reason === 'logout') capture.reset();
     loadError.value = null;
     pages.value.clear();
     activeInstanceKey.value = null;
@@ -451,6 +486,7 @@ export const usePageHostPilotStore = defineStore('page-host-pilot', () => {
     bounds,
     resolveRoute,
     waitForRouteResolution,
+    getNavigationPath,
     prepareRoute,
     hostResolvedPage,
     setUmdRegistrationBridge,

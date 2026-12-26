@@ -107,6 +107,8 @@ test('workspace content keeps 20px side margins on wide and narrow screens', asy
     ['home', '.hub-home'],
     ['umd-showcase', '.showcase-page'],
     ['runtime-lab?page=iframe', '.lab-grid'],
+    ['runtime-monitor', '.runtime-monitor'],
+    ['umd-management', '.module-center'],
     ['system/file-storage', 'main > .space-y-6:has(h1)'],
   ]) {
     await page.goto('/#/' + name);

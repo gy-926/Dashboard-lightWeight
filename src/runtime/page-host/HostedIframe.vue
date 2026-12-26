@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue';
+import { useRuntimeMonitor } from '@/store/modules/runtime-monitor';
 import { provideHostedPageLifecycle } from './lifecycle';
 import type { PageDescriptor, PageDestroyReason, PageHostContext } from './types';
 
@@ -14,6 +15,7 @@ const props = defineProps<{
 const emit = defineEmits<{ ready: [frame: HTMLIFrameElement] }>();
 const iframeRef = ref<HTMLIFrameElement | null>(null);
 const lifecycle = provideHostedPageLifecycle(props);
+const loaded = useRuntimeMonitor().capture.observeLoad(props.instanceKey);
 const iframeLoaded = ref(false);
 let lastSentEvent: string | null = null;
 
@@ -43,6 +45,7 @@ function notifyIframe(
 
 function handleLoad(): void {
   iframeLoaded.value = true;
+  loaded();
   if (iframeRef.value) emit('ready', iframeRef.value);
   notifyIframe(lifecycle.active.value ? 'activate' : 'deactivate', lifecycle);
 }
@@ -68,6 +71,7 @@ onBeforeUnmount(() => {
       :title="title"
       class="page-host-iframe"
       @load="handleLoad"
+      @error="loaded('页面加载失败')"
     />
   </div>
 </template>

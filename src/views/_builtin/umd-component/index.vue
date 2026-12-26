@@ -152,6 +152,7 @@
   });
 
   const isLoading = computed(() => !isRegistered.value && umdLoadingCount.value > 0);
+  defineExpose({ isRegistered, isLoading });
 </script>
 
 <template>

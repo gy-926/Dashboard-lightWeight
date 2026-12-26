@@ -46,6 +46,12 @@ export const autoRoutes: RouteRecordRaw[] = [
         meta: { title: '页面保活', icon: 'fa-layer-group' },
       },
       {
+        path: 'runtime-monitor',
+        name: 'runtime-monitor',
+        component: () => import('../../views/runtime-monitor/index.vue'),
+        meta: { title: '运行时监控', icon: 'fa-chart-line' },
+      },
+      {
         path: 'umd-menu-config',
         name: 'umd-menu-config',
         component: () => import('../../views/umd-menu-config/index.vue'),

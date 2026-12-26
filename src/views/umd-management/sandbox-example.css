@@ -1,0 +1,33 @@
+/* The bundled demo expects utility resets and icon fonts from its host. */
+:root { --accent: #002fa7; --ink: #171923; --muted: #58647c; --surface: #f6f8fc; --line: #e2e7f0; }
+:root.dark { --accent: #96b3ff; --ink: #f7f9ff; --muted: #b7c3d9; --surface: #20283a; --line: #3c4861; }
+*,::before,::after { margin: 0; border: 0 solid var(--line); }
+#preview section { padding: 18px; border: 0; box-shadow: none; color: var(--ink); background: transparent; }
+#preview section > div { padding: 0; background: none; border: 0; }
+#preview section > div:first-child { flex-direction: row; gap: 12px; align-items: center; justify-content: space-between; }
+#preview section > div:first-child :is(.uppercase, .absolute) { display: none; }
+#preview section > div:first-child h2 { margin: 0; font-size: 19px; font-weight: 650; color: var(--ink); }
+#preview section > div:first-child p { margin-top: 4px; font-size: 13px; color: var(--muted); }
+#preview section > div:first-child .text-center:not(.grid) { background: var(--surface); padding: 6px 14px; flex-shrink: 0; }
+#preview .text-center :is(strong,span) { color: var(--accent); }
+#preview section > div + div { margin-top: 18px; }
+#preview button { font-weight: 500; color: var(--ink); }
+#preview :is(button,input) { border-radius: 7px; border-color: var(--line); background: transparent; }
+#preview :is(input,button):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#preview button:hover { background: var(--surface); }
+#preview .space-y-3 > * { background: var(--surface); border-radius: 8px; padding: 12px; }
+#preview .space-y-3 > div { background: transparent; padding: 0; border: 0; }
+#preview .space-y-3 .h-10, #preview input + button { background: #002fa7; color: white; }
+#preview .space-y-3 .h-10 { border-radius: 8px; }
+#preview .fa-plus::before { content: '+'; font: 22px system-ui; }
+#preview .fa-arrow-up-right-from-square::before { content: '↗'; font: 16px system-ui; }
+#preview .overflow-auto .h-7 { display: none; }
+#preview .overflow-hidden > div:first-child { background: var(--surface); }
+#preview :is(label, small) { color: var(--muted); }
+@media (min-width: 620px) {
+  #preview[data-demo="HostInteractionDemo"] section > .grid { grid-template-columns: 1fr 1fr; gap: 18px; }
+}
+@media (max-width: 480px) {
+  #preview section > div:first-child { flex-wrap: wrap; }
+  #preview section { padding: 12px; }
+}

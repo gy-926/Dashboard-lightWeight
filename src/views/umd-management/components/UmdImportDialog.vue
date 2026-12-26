@@ -1,353 +1,205 @@
 <script setup lang="ts">
+  import { computed, ref, watchPostEffect } from 'vue';
+  import { useRouter } from 'vue-router';
   import { useUmdAnalysis } from '../useUmdAnalysis';
-  import { brandText } from '../display';
-  const isModalOpen = defineModel<boolean>({ required: true });
-  const props = defineProps<{ onImported: () => Promise<void> }>();
-  const {
-    analyzedLibraries,
-    remoteUrl,
-    fileInput,
-    isProcessing,
-    selectedComponents,
-    closeModal,
-    triggerFileInput,
-    handleReadRemoteUrl,
-    handleFileUpload,
-    uploadAnalyzedFile,
-    toggleComponent,
-  } = useUmdAnalysis(isModalOpen, props.onImported);
-</script>
-<template>
-  <Teleport to="body">
-    <div
-      v-if="isModalOpen"
-      class="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 backdrop-blur-sm"
-    >
-      <div
-        class="bg-white dark:bg-gray-800 rounded-xl shadow-2xl w-full max-w-6xl overflow-hidden animate-fade-in-up m-4 flex flex-col max-h-[90vh]"
-      >
-        <!-- Modal Header -->
-        <div
-          class="flex items-center justify-between px-6 py-4 border-b border-gray-100 dark:border-gray-700"
-        >
-          <h3 class="text-lg font-bold text-gray-800 dark:text-white flex items-center gap-2">
-            <i class="fas fa-flask text-blue-600"></i> 分析 UMD 包
-          </h3>
-          <button
-            aria-label="关闭分析弹窗"
-            @click="closeModal"
-            class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
-          >
-            <i class="fas fa-times text-xl"></i>
-          </button>
-        </div>
+  import { brandText, formatSize, versionText } from '../display';
+  import type { WizardProps } from '../types';
 
-        <!-- Modal Body (Scrollable) -->
-        <div
-          class="flex-1 min-h-0 overflow-y-auto p-6 space-y-6 bg-gray-50/50 dark:bg-gray-900/50 custom-scrollbar"
-        >
-          <div class="flex items-center gap-3">
-            <!-- Remote URL Input Section -->
-            <div class="flex-1">
-              <div class="flex gap-2">
-                <input
-                  v-model="remoteUrl"
-                  type="text"
-                  placeholder="请输入远程 UMD 文件的 URL，例如: https://example.com/component.umd.js"
-                  class="flex-1 bg-gray-50 dark:bg-gray-900 border border-gray-300 dark:border-gray-600 text-gray-900 dark:text-white text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5"
-                  @keyup.enter="handleReadRemoteUrl"
-                />
-                <button
-                  @click="handleReadRemoteUrl"
-                  :disabled="isProcessing || !remoteUrl"
-                  class="px-5 py-2.5 bg-blue-100 hover:bg-blue-200 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-800/50 text-sm font-medium rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
-                >
-                  读取远程文件
+  const open = defineModel<boolean>({ required: true });
+  const props = defineProps<WizardProps>();
+  const router = useRouter();
+  const dialog = ref<HTMLDialogElement>();
+  const picker = ref<HTMLInputElement>();
+  const dragging = ref(false);
+  const steps = ['选择来源', '检查模块', '预览组件', '完成接入'];
+  const {
+    step, example, installed, remoteUrl, error, busy, file, lib, moduleKey, version, selected,
+    dependencies, active, available, confirmed, current, conflict, canFinish, imported, failedPreviews,
+    sandboxDocument, frameVisible, frameLoaded, previewStatus, preview, analyze, reset, finish,
+  } = useUmdAnalysis(open, props);
+
+  const title = computed(() => brandText(lib.value?.manifest.zhName || lib.value?.name));
+  const allSelected = computed(() => available.value.length === selected.value.length);
+  const menu = computed(() => router.hasRoute('menu-config') ? 'menu-config' : 'umd-menu-config');
+
+  watchPostEffect(() => {
+    if (open.value) dialog.value?.showModal();
+    else {
+      dialog.value?.close();
+      dragging.value = false;
+    }
+  });
+
+  function pick(files?: FileList | null) {
+    dragging.value = false;
+    if (!files?.length || busy.value) return;
+    if (files.length !== 1) error.value = '每次只能选择一个 UMD 文件。';
+    else void analyze('file', files[0]);
+    if (picker.value) picker.value.value = '';
+  }
+
+  function back() {
+    if (step.value === 2) reset();
+    else {
+      step.value = 2;
+      confirmed.value = false;
+      error.value = '';
+    }
+  }
+
+  function close() {
+    if (busy.value && step.value === 3) return;
+    open.value = false;
+  }
+
+  function goToMenu() {
+    close();
+    void router.push({ name: menu.value });
+  }
+</script>
+
+<template>
+  <dialog
+    ref="dialog" class="wizard" :class="{ wide: step === 3 }" aria-labelledby="wizard-title"
+    @cancel.prevent="close" @click.self="close"
+  >
+    <div v-if="open" class="shell">
+      <header>
+        <h2 id="wizard-title">{{ installed ? '组件预览' : '接入 UMD 模块' }}</h2>
+        <button class="close plain" aria-label="关闭分析弹窗" :disabled="busy && step === 3" @click="close">
+          <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+        </button>
+      </header>
+      <ol v-if="!installed">
+        <li v-for="(label, index) in steps" :key="label"
+          :class="{ reached: step >= index + 1 }" :aria-current="step === index + 1 ? 'step' : undefined">
+          <b><i v-if="step > index + 1" class="fa-solid fa-check" aria-hidden="true"></i><template v-else>{{ index + 1 }}</template></b>
+          {{ label }}
+        </li>
+      </ol>
+
+      <main>
+        <template v-if="step === 1 && !installed">
+          <input ref="picker" type="file" accept=".js" hidden @change="pick(picker?.files)" />
+          <button class="drop" :class="{ dragging }" :disabled="busy" @click="picker?.click()"
+            @dragover.prevent="dragging = true" @dragleave="dragging = false" @drop.prevent="pick($event.dataTransfer?.files)">
+            <i class="fa-regular fa-file-code" aria-hidden="true"></i>
+            <strong>拖放 UMD 文件到这里</strong>
+            <span><em>选择本地文件</em> · 单个 .js 文件，最大 50 MB</span>
+          </button>
+          <form @submit.prevent="analyze('url')">
+            <label for="umd-url">远程地址</label>
+            <div class="row">
+              <input id="umd-url" v-model.trim="remoteUrl" type="url" required :disabled="busy"
+                placeholder="请输入远程 UMD 文件的 URL，例如: https://example.com/component.umd.js" />
+              <button :disabled="busy || !remoteUrl" type="submit">读取远程文件</button>
+            </div>
+          </form>
+          <div class="sample row">
+            <div>
+              <strong>没有现成的文件？</strong>
+              <p>用示例组件体验完整流程，不写入服务器。</p>
+            </div>
+            <button class="primary" :disabled="busy" @click="analyze('example')">使用内置示例</button>
+          </div>
+        </template>
+        <p v-if="step === 1 && busy" class="notice" role="status">
+          <i class="fa-solid fa-circle-notch fa-spin" aria-hidden="true"></i> 正在读取文件并检查组件…
+        </p>
+
+        <template v-if="step === 2 && lib">
+          <h3>{{ title }}</h3>
+          <p>{{ file?.name }} · {{ formatSize(file?.size) }} · {{ lib.components.length }} 个组件</p>
+          <div class="fields">
+            <label>模块标识<input :value="moduleKey" readonly /></label>
+            <label>版本号<input v-model.trim="version" maxlength="64" :readonly="example" placeholder="例如 1.0.0" /></label>
+          </div>
+          <p v-if="example" class="hint">内置示例仅供体验，不上传文件，不写入服务器。</p>
+          <p v-else-if="current">接入后将替换当前启用的版本 {{ versionText(current.version) }}，并保留历史版本。</p>
+          <p v-else-if="!conflict" class="hint">未发现重复版本</p>
+          <h4>运行依赖</h4>
+          <div v-for="dep in dependencies" :key="dep.name" class="dependency row">
+            <span>{{ dep.name }} {{ dep.range }}</span>
+            <span :class="dep.blocking ? 'warning' : 'hint'">{{ dep.issue }} {{ dep.version }}</span>
+          </div>
+          <details>
+            <summary>查看模块清单</summary>
+            <pre>{{ JSON.stringify(lib.manifest, null, 2) }}</pre>
+          </details>
+          <p v-if="conflict" role="alert" class="warning">{{ conflict }}</p>
+          <p v-if="!available.length" role="alert" class="warning">未找到可挂载的组件，请检查清单和实际导出。</p>
+        </template>
+
+        <section v-show="step === 3" class="workspace">
+          <aside>
+            <div class="row tools">
+              <strong>{{ installed ? '组件列表' : '已选 ' + selected.length + ' / ' + available.length }}</strong>
+              <button v-if="!installed" class="plain" :disabled="busy"
+                @click="selected = allSelected ? [] : available.map(item => item.name)">
+                {{ allSelected ? '取消全选' : '全选' }}
+              </button>
+            </div>
+            <div class="list">
+              <div v-for="item in lib?.components" :key="item.name" class="component" :class="{ active: active === item.name }">
+                <input v-if="!installed" v-model="selected" type="checkbox" :value="item.name"
+                  :aria-label="'选择 ' + item.name" :disabled="!item.available || busy" />
+                <button class="plain" :disabled="!item.available || busy" :aria-pressed="active === item.name"
+                  :title="item.description" @click="preview(item.name)">
+                  <strong>{{ brandText(item.zhName) }}</strong>
+                  <small v-if="item.name !== item.zhName">{{ item.name }}</small>
+                  <small v-if="!item.available">未导出或名称不合法</small>
+                  <small v-else-if="failedPreviews.has(item.name)" class="warning">预览失败，点击重试</small>
                 </button>
               </div>
             </div>
-
-            <div class="text-gray-400 text-sm px-2 shrink-0">或</div>
-
-            <!-- Local File Upload Section -->
-            <div class="shrink-0">
-              <input
-                type="file"
-                ref="fileInput"
-                class="hidden"
-                accept=".js,.jsw"
-                @change="handleFileUpload"
-              />
-              <button
-                @click="triggerFileInput"
-                :disabled="isProcessing"
-                class="flex justify-center items-center gap-2 px-5 py-2.5 border border-dashed border-gray-300 dark:border-gray-600 hover:border-blue-500 dark:hover:border-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20 text-gray-600 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400 text-sm font-medium rounded-lg transition-all whitespace-nowrap"
-              >
-                <i class="fas fa-cloud-upload-alt text-base"></i>
-                选择本地文件
-              </button>
+          </aside>
+          <div class="viewer">
+            <div class="row tools">
+              <strong>交互预览</strong>
+              <span role="status">{{ previewStatus === 'loading' ? '正在加载…' : '隔离环境' }}</span>
             </div>
+            <iframe v-if="frameVisible" :srcdoc="sandboxDocument" title="UMD 组件交互预览"
+              sandbox="allow-scripts" referrerpolicy="no-referrer" @load="frameLoaded"></iframe>
           </div>
+        </section>
+        <template v-if="step === 3 && !installed">
+          <p v-if="example" class="hint notice">演示模式仅在本地预览，不会写入服务器。</p>
+          <label v-else class="trust">
+            <input v-model="confirmed" type="checkbox" :disabled="busy" />
+            我信任此文件来源，确认上传并启用该版本。已接入组件将在工作台中运行。
+          </label>
+          <p v-if="selected.length > 100" class="warning">单次最多可接入 100 个组件。</p>
+          <p v-if="conflict && !error" role="alert" class="warning">{{ conflict }}</p>
+        </template>
 
-          <!-- Analyzed Cards List (Inside Modal, Scrollable) -->
-          <div class="px-6 pb-6 mt-2 flex-1 overflow-y-auto custom-scrollbar">
-            <!-- Empty State -->
-            <div
-              v-if="analyzedLibraries.length === 0"
-              class="bg-gray-50 dark:bg-gray-800/50 rounded-xl p-8 border border-dashed border-gray-200 dark:border-gray-700 text-center text-gray-500"
-            >
-              <i class="fas fa-microscope text-3xl mb-3 text-gray-300"></i>
-              <p class="text-sm">暂无分析记录，请在上方输入URL或上传文件</p>
-            </div>
-
-            <div class="space-y-4">
-              <div
-                v-for="lib in analyzedLibraries"
-                :key="lib.name + lib.url"
-                class="bg-white dark:bg-gray-800 rounded-xl p-4 shadow-sm border border-gray-100 dark:border-gray-700"
-              >
-                <!-- Header & Manifest (Merged into one line) -->
-                <div
-                  class="flex flex-col xl:flex-row xl:items-center justify-between gap-4 mb-5 border-b border-gray-100 dark:border-gray-700 pb-4"
-                >
-                  <!-- Left: Title & Status -->
-                  <div class="flex items-center gap-4">
-                    <div
-                      class="w-10 h-10 bg-blue-100 dark:bg-blue-900/30 rounded-lg flex items-center justify-center flex-shrink-0"
-                    >
-                      <i class="fas fa-cube text-blue-600 dark:text-blue-400 text-lg"></i>
-                    </div>
-                    <div>
-                      <div class="flex items-center gap-3 mb-1">
-                        <h2 class="text-lg font-bold text-gray-800 dark:text-white leading-none">
-                          {{ brandText(lib.name) }}
-                        </h2>
-                        <div class="flex items-center gap-2">
-                          <span
-                            class="px-2 py-0.5 rounded text-[10px] font-medium border"
-                            :class="{
-                              'bg-green-50 text-green-700 border-green-200 dark:bg-green-900/20 dark:text-green-400 dark:border-green-800':
-                                lib.status === 'success',
-                              'bg-yellow-50 text-yellow-700 border-yellow-200 dark:bg-yellow-900/20 dark:text-yellow-400 dark:border-yellow-800':
-                                lib.status === 'loading',
-                              'bg-red-50 text-red-700 border-red-200 dark:bg-red-900/20 dark:text-red-400 dark:border-red-800':
-                                lib.status === 'error',
-                              'bg-gray-50 text-gray-700 border-gray-200 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-700':
-                                lib.status === 'pending',
-                            }"
-                          >
-                            <i class="fas fa-circle text-[6px] mr-1 opacity-60"></i>
-                            {{ lib.status === 'loading' ? 'ANALYZING' : lib.status.toUpperCase() }}
-                          </span>
-                          <span
-                            v-if="lib.componentsDetailed?.length || lib.componentKeys?.length"
-                            class="px-2 py-0.5 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-900/20 dark:text-blue-400 dark:border-blue-800"
-                          >
-                            <i class="fas fa-check-circle mr-1 opacity-60"></i>包含
-                            {{ lib.componentsDetailed?.length || lib.componentKeys?.length }}
-                            个组件
-                          </span>
-                        </div>
-                      </div>
-                      <p class="text-[11px] text-gray-400 font-mono">
-                        {{ lib.rawFile ? `本地文件: ${lib.rawFile.name}` : lib.url }}
-                      </p>
-                    </div>
-                  </div>
-
-                  <!-- Right: Manifest Info -->
-                  <div
-                    class="flex flex-wrap items-center gap-x-4 gap-y-2 text-[12px] bg-gray-50 dark:bg-gray-700/30 px-4 py-2.5 rounded-lg border border-gray-100 dark:border-gray-700 flex-1 min-w-0 max-w-2xl overflow-hidden"
-                  >
-                    <div class="flex items-center whitespace-nowrap">
-                      <span class="text-gray-500 dark:text-gray-400 mr-1.5">版本:</span>
-                      <input
-                        v-model="lib.versionOverride"
-                        class="w-24 rounded border border-gray-300 bg-white px-2 py-1 font-mono font-bold text-gray-800 outline-none focus:border-blue-500 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200"
-                        placeholder="1.0.0"
-                      />
-                    </div>
-                    <div class="hidden sm:block w-px h-3.5 bg-gray-300 dark:bg-gray-600"></div>
-                    <div class="flex items-center whitespace-nowrap">
-                      <span class="text-gray-500 dark:text-gray-400 mr-1.5">作者:</span>
-                      <span class="font-bold text-gray-800 dark:text-gray-200">{{
-                        brandText(lib.manifest?.author)
-                      }}</span>
-                    </div>
-                    <div class="hidden sm:block w-px h-3.5 bg-gray-300 dark:bg-gray-600"></div>
-                    <div class="flex items-center min-w-0 flex-[2]">
-                      <span class="text-gray-500 dark:text-gray-400 mr-1.5 shrink-0">描述:</span>
-                      <span
-                        class="font-medium text-gray-800 dark:text-gray-200 truncate min-w-0"
-                        :title="brandText(lib.manifest?.description)"
-                        >{{ brandText(lib.manifest?.description) }}</span
-                      >
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Components List -->
-                <div v-if="lib.componentsDetailed && lib.componentsDetailed.length > 0">
-                  <div class="flex items-center justify-between mb-3">
-                    <h3
-                      class="font-bold text-gray-800 dark:text-white flex items-center gap-1.5 text-[13px] uppercase"
-                    >
-                      <i class="fas fa-layer-group text-gray-400"></i> 组件列表
-                    </h3>
-                    <div class="flex items-center gap-3 text-xs text-gray-500 dark:text-gray-400">
-                      <span
-                        >已选 {{ selectedComponents.size }} /
-                        {{ lib.componentsDetailed.length }}</span
-                      >
-                      <button
-                        class="text-blue-600 dark:text-blue-400 hover:underline"
-                        @click="
-                          lib.componentsDetailed.forEach((c: any) =>
-                            selectedComponents.add(c.name)
-                          );
-                          selectedComponents = new Set(selectedComponents);
-                        "
-                      >
-                        全选
-                      </button>
-                      <span>|</span>
-                      <button
-                        class="text-gray-500 dark:text-gray-400 hover:underline"
-                        @click="selectedComponents = new Set()"
-                      >
-                        全不选
-                      </button>
-                    </div>
-                  </div>
-                  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                    <div
-                      v-for="comp in lib.componentsDetailed"
-                      :key="comp.name"
-                      class="group relative border rounded-lg p-2.5 transition-all flex flex-col cursor-pointer select-none"
-                      :class="
-                        selectedComponents.has(comp.name)
-                          ? 'border-blue-400 dark:border-blue-500 bg-blue-50 dark:bg-blue-900/20 shadow-sm'
-                          : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 opacity-60'
-                      "
-                      @click="toggleComponent(comp.name)"
-                    >
-                      <div class="flex items-center gap-2 mb-1.5">
-                        <input
-                          type="checkbox"
-                          class="w-3.5 h-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer flex-shrink-0"
-                          :checked="selectedComponents.has(comp.name)"
-                          @click.stop
-                          @change="toggleComponent(comp.name)"
-                        />
-                        <i
-                          :class="comp.icon || 'fas fa-chart-pie'"
-                          class="text-gray-400 text-[13px]"
-                        ></i>
-                        <div class="font-bold text-gray-800 dark:text-gray-100 text-xs truncate">
-                          {{ brandText(comp.zhName || comp.displayName || comp.name) }}
-                        </div>
-                      </div>
-                      <div
-                        class="text-[12px] text-blue-500 dark:text-blue-400 mb-1.5 break-words font-mono tracking-wide"
-                      >
-                        {{ comp.name }}
-                      </div>
-                      <p
-                        class="text-[12px] text-gray-500 dark:text-gray-400 leading-normal line-clamp-2 mt-auto"
-                      >
-                        {{ brandText(comp.description, '暂无描述') }}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Fallback Component Keys -->
-                <div
-                  v-else-if="lib.componentKeys && lib.componentKeys.length > 0"
-                  class="bg-gray-50 dark:bg-gray-700/30 p-3 rounded-lg border border-gray-100 dark:border-gray-700"
-                >
-                  <h3 class="font-bold text-gray-700 dark:text-gray-300 mb-2 text-[12px] uppercase">
-                    导出对象 Keys
-                  </h3>
-                  <div class="flex flex-wrap gap-1.5">
-                    <span
-                      v-for="key in lib.componentKeys"
-                      :key="key"
-                      class="px-2 py-1 bg-white dark:bg-gray-600 rounded text-[10px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-500 shadow-sm"
-                    >
-                      {{ key }}
-                    </span>
-                  </div>
-                </div>
-
-                <!-- Error Info -->
-                <div
-                  v-if="lib.error"
-                  class="bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 p-3 rounded-lg text-[12px] border border-red-100 dark:border-red-900/50 flex items-start gap-2"
-                >
-                  <i class="fas fa-exclamation-triangle mt-0.5"></i>
-                  <div>
-                    <div class="font-bold mb-0.5">分析失败</div>
-                    <div>{{ lib.error }}</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
+        <div v-if="step === 4" class="result" role="status">
+          <i class="fa-regular fa-circle-check" aria-hidden="true"></i>
+          <h3>{{ example ? '接入演示已完成' : '模块已接入' }}</h3>
+          <p>{{ title }} · {{ versionText(version) }} · {{ imported }} 个组件</p>
+          <p>{{ example ? '本次仅演示接入流程，未上传文件，未写入服务器。' : '所选组件已加入功能列表，可前往菜单配置添加入口。' }}</p>
         </div>
+        <p v-if="error" role="alert" class="warning notice">{{ error }}</p>
+      </main>
 
-        <!-- Fixed Action Footer -->
-        <div
-          v-if="analyzedLibraries.length > 0 && analyzedLibraries[0].status === 'success'"
-          class="px-6 py-4 border-t border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/80 flex justify-end shrink-0"
-        >
-          <span class="text-sm text-gray-500 dark:text-gray-400 mr-2">
-            已选 {{ selectedComponents.size }} 个组件
-          </span>
-          <button
-            @click="uploadAnalyzedFile(analyzedLibraries[0])"
-            :disabled="analyzedLibraries[0].isUploading || selectedComponents.size === 0"
-            class="flex items-center gap-2 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
-          >
-            <i
-              class="fas fa-cloud-upload-alt"
-              :class="{ 'animate-bounce': analyzedLibraries[0].isUploading }"
-            ></i>
-            {{ analyzedLibraries[0].isUploading ? '导入中...' : '导入到功能列表' }}
+      <footer v-if="installed || step > 1">
+        <template v-if="installed">
+          <button v-if="error" @click="analyze('installed')">重试</button>
+          <button @click="close">关闭</button>
+        </template>
+        <template v-else-if="step < 4">
+          <button :disabled="busy" @click="back">上一步</button>
+          <button v-if="step === 2" class="primary" :disabled="!!conflict || !available.length" @click="preview(active)">下一步，预览组件</button>
+          <button v-else class="primary" :disabled="!canFinish" @click="finish">
+            {{ example ? '完成演示' : busy ? '正在接入…' : '确认接入' }}
           </button>
-        </div>
-      </div>
+        </template>
+        <template v-else>
+          <button @click="close">完成</button>
+          <button class="primary" @click="goToMenu">前往菜单配置</button>
+        </template>
+      </footer>
     </div>
-  </Teleport>
+  </dialog>
 </template>
 
-<style scoped>
-  .animate-fade-in-up {
-    animation: fadeInUp 0.3s ease-out forwards;
-  }
-  @keyframes fadeInUp {
-    from {
-      opacity: 0;
-      transform: translateY(10px) scale(0.98);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0) scale(1);
-    }
-  }
-
-  /* 自定义滚动条样式 */
-  .custom-scrollbar::-webkit-scrollbar {
-    width: 6px;
-  }
-  .custom-scrollbar::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  .custom-scrollbar::-webkit-scrollbar-thumb {
-    background-color: rgba(156, 163, 175, 0.5);
-    border-radius: 20px;
-  }
-  .dark .custom-scrollbar::-webkit-scrollbar-thumb {
-    background-color: rgba(75, 85, 99, 0.5);
-  }
-</style>
+<style scoped src="./umd-wizard.css"></style>

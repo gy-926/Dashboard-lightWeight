@@ -1,9 +1,18 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch, provide, defineAsyncComponent } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useRoute } from 'vue-router'
 import { useMenuStore } from '@/layouts/modules/global-menu/store'
 import type { MenuItem } from '@/layouts/modules/global-menu/types'
+
+import { floatingKey } from '@/views/runtime-monitor/monitor'
+import { useCurrentUser } from '@/api/nest-client'
+
+const FloatingMonitor = defineAsyncComponent(() => import('@/views/runtime-monitor/FloatingMonitor.vue'))
+const floating = ref(false)
+provide(floatingKey, floating)
+const currentUser = useCurrentUser()
+watch(() => currentUser.value?.id, () => { floating.value = false })
 
 const menuStore = useMenuStore()
 
@@ -86,6 +95,7 @@ onMounted(() => {
     </div>
 
     <GlobalWatermark />
+    <FloatingMonitor v-if="floating" @close="floating = false" />
 
     <!-- 主题抽屉 -->
     <ThemeDrawer v-model="themeDrawerVisible" />

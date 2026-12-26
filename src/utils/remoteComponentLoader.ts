@@ -152,7 +152,7 @@ export const loadUmdOnDemand = async (app: App, scriptPath: string, reload = fal
 
   const isDemo = isShowcaseScript(scriptPath);
   const fallbackName = isDemo ? 'UMD 运行示例' :
-    scriptPath
+    scriptPath.split(/[?#]/, 1)[0]
       .split('/')
       .pop()
       ?.replace(/(\.umd)?(\.min)?\.js$/i, '') || 'OnDemandUmdLibrary';
@@ -172,6 +172,9 @@ export const loadUmdOnDemand = async (app: App, scriptPath: string, reload = fal
     remoteLibraries.value[libraryIndex].error = undefined;
   }
 
+  const record = remoteLibraries.value[libraryIndex];
+  record.durationMs = undefined;
+  const start = performance.now();
   const measurement = isDemo ? beginShowcaseTrace(scriptPath) : null;
   try {
     const remoteComponent = measurement && reload
@@ -191,7 +194,7 @@ export const loadUmdOnDemand = async (app: App, scriptPath: string, reload = fal
     }
 
     let registeredCount = 0;
-    const prior = remoteLibraries.value[libraryIndex];
+    const prior = record;
     if (measurement && reload && prior.manifest?.version === remoteComponent.manifest?.version &&
       expectedNames.every(name => app.component(name))) {
       // The same module can be active in several tabs. Avoid installing its plugin twice.
@@ -221,10 +224,11 @@ export const loadUmdOnDemand = async (app: App, scriptPath: string, reload = fal
     if (measurement && !expectedNames.every(name => app.component(name))) {
       throw new Error('组件清单已读取，但示例未全部注册。');
     }
-    const library = remoteLibraries.value[libraryIndex];
+    const library = record;
     const name = remoteComponent.manifest?.zhName || remoteComponent.manifest?.libName || fallbackName;
     library.name = isDemo ? normalizeBrandText(name) : name;
     library.status = 'success';
+    library.loadedAt = Date.now();
     library.componentKeys = Object.keys(remoteComponent);
     library.registeredCount = registeredCount;
     library.manifest = remoteComponent.manifest;
@@ -235,10 +239,11 @@ export const loadUmdOnDemand = async (app: App, scriptPath: string, reload = fal
     measurement?.completeStage();
   } catch (error) {
     measurement?.fail(error);
-    const library = remoteLibraries.value[libraryIndex];
-    library.status = 'error';
-    library.error = error instanceof Error ? error.message : String(error);
+    record.status = 'error';
+    record.error = error instanceof Error ? error.message : String(error);
     throw error;
+  } finally {
+    record.durationMs = performance.now() - start;
   }
 };
 
@@ -270,18 +275,22 @@ export const registerRemoteComponents = async (
       await Promise.allSettled(
         chunk.map(async cfg => {
           const idx = remoteLibraries.value.findIndex(l => l.name === cfg.name);
-          if (idx !== -1) remoteLibraries.value[idx].status = 'loading';
+          const record = remoteLibraries.value[idx];
+          const start = performance.now();
+          if (record) record.status = 'loading';
           try {
             await registerComponent(app, cfg);
-            if (idx !== -1 && remoteLibraries.value[idx].status !== 'success') {
-              remoteLibraries.value[idx].status = 'success';
+            if (record) {
+              record.status = 'success';
+              record.loadedAt = Date.now();
             }
           } catch (error) {
-            if (idx !== -1) {
-              remoteLibraries.value[idx].status = 'error';
-              remoteLibraries.value[idx].error =
-                error instanceof Error ? error.message : String(error);
+            if (record) {
+              record.status = 'error';
+              record.error = error instanceof Error ? error.message : String(error);
             }
+          } finally {
+            if (record) record.durationMs = performance.now() - start;
           }
         })
       );

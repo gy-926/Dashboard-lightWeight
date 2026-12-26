@@ -1,89 +1,69 @@
 <script setup lang="ts">
+  import { computed, ref, watch } from 'vue';
   import type { UmdVersionRecord } from '@/api/dashboard-functions';
-  import { formatSize } from '../display';
-  defineProps<{
+  import { formatSize, formatDate, versionText } from '../display';
+
+  const props = defineProps<{
     versions: UmdVersionRecord[];
-    versionsLoading: boolean;
-    switchingVersionId: string | null;
+    busy: boolean;
   }>();
-  const emit = defineEmits<{ refresh: []; activate: [item: UmdVersionRecord] }>();
-  const loadVersions = () => emit('refresh');
-  const switchVersion = (item: UmdVersionRecord) => emit('activate', item);
+  const emit = defineEmits<{ activate: [item: UmdVersionRecord] }>();
+  const choice = ref('');
+  const current = computed(() => props.versions.find(item => item.is_current));
+  watch(() => props.versions, () => { choice.value = ''; });
+  function confirm(item: UmdVersionRecord) {
+    choice.value = '';
+    emit('activate', item);
+  }
 </script>
+
 <template>
-  <section class="admin-list-panel">
-    <div class="admin-list-header">
-      <div>
-        <h2 class="text-sm font-bold text-gray-800 dark:text-white">本地 UMD 版本</h2>
-        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-          每次导入都会保存原始 JS；启用历史版本会同步更新功能列表的运行地址。
-        </p>
-      </div>
-      <button
-        class="text-xs font-bold text-blue-600 dark:text-blue-400"
-        :disabled="versionsLoading"
-        @click="loadVersions"
-      >
-        <i
-          class="fas fa-rotate-right mr-1"
-          :class="{ 'fa-spin': versionsLoading }"
-        />刷新
-      </button>
-    </div>
-    <div
-      v-if="versions.length === 0"
-      class="px-5 py-8 text-center text-sm text-gray-400"
-    >
-      暂无本地版本，请先分析并导入 UMD 文件。
-    </div>
-    <div
-      v-else
-      class="divide-y divide-slate-100 dark:divide-slate-700"
-    >
-      <div
-        v-for="item in versions"
-        :key="item.id"
-        class="admin-list-row"
-      >
-        <div class="flex min-w-0 flex-1 items-center gap-3">
-          <span
-            class="flex h-9 w-9 flex-none items-center justify-center rounded-lg bg-violet-50 text-violet-600 dark:bg-violet-900/20 dark:text-violet-400"
-            ><i class="fas fa-code-branch"
-          /></span>
-          <div class="min-w-0">
-            <p class="truncate text-sm font-bold text-gray-800 dark:text-white">
-              {{ item.name }}
-              <span class="font-mono text-blue-600 dark:text-blue-400">v{{ item.version }}</span>
-            </p>
-            <p class="truncate text-xs text-gray-400">
-              {{ item.original_name }} · {{ formatSize(item.size) }} · SHA-256
-              {{ item.sha256.slice(0, 12) }}… ·
-              {{ new Date(item.created_at).toLocaleString('zh-CN') }}
-            </p>
+  <section>
+    <h3>版本记录 <span>{{ versions.length }}</span></h3>
+    <p v-if="!versions.length">服务器没有该模块的版本记录。</p>
+    <ul>
+      <li v-for="item in versions" :key="item.id">
+        <div class="version-item">
+          <div>
+            <strong>{{ versionText(item.version) }}</strong>
+            <span v-if="item.is_current" class="current">当前版本</span>
+            <span v-if="!item.file_available" class="missing">文件缺失</span>
+            <p>{{ item.original_name }} · {{ formatSize(item.size) }}</p>
+            <p>{{ formatDate(item.created_at) }}</p>
           </div>
-        </div>
-        <div class="admin-list-actions">
-          <span
-            v-if="!item.file_available"
-            class="w-fit rounded-full bg-red-50 px-2.5 py-1 text-xs font-bold text-red-600 dark:bg-red-900/20 dark:text-red-400"
-            title="数据库记录存在，但服务器上的原始 JS 已缺失或大小不匹配；请恢复存储文件或重新导入新版本。"
-            >文件缺失</span
-          >
-          <span
-            v-if="item.is_current"
-            class="w-fit rounded-full bg-green-50 px-2.5 py-1 text-xs font-bold text-green-600 dark:bg-green-900/20 dark:text-green-400"
-            >当前版本</span
-          >
           <button
-            v-else
-            class="admin-list-action admin-list-action-primary"
-            :disabled="!item.file_available || Boolean(switchingVersionId)"
-            @click="switchVersion(item)"
-          >
-            <i class="fas fa-circle-check" />启用版本
-          </button>
+            v-if="!item.is_current && item.file_available && choice !== item.id" class="link"
+            :disabled="busy" @click="choice = item.id"
+          >启用版本</button>
         </div>
-      </div>
-    </div>
+        <details v-if="item.sha256">
+          <summary>SHA-256 · {{ item.sha256.slice(0, 12) }}…</summary>
+          <code>{{ item.sha256 }}</code>
+        </details>
+        <p v-if="!item.file_available" class="missing">原始文件缺失或大小不匹配，请恢复文件或重新导入新版本。</p>
+        <div v-if="choice === item.id" class="confirmation" role="group" aria-label="确认启用版本">
+          <strong>确认启用 {{ versionText(item.version) }}？</strong>
+          <p>{{ current ? '当前启用 ' + versionText(current.version) + '。' : '' }}此操作会更新关联功能的运行地址，并在当前浏览器加载该版本。</p>
+          <button :disabled="busy" @click="choice = ''">取消</button>
+          <button :disabled="busy" class="link" @click="confirm(item)">确认启用</button>
+        </div>
+      </li>
+    </ul>
   </section>
 </template>
+
+<style scoped>
+  li { padding: 12px 0; }
+  li + li { border-top: 1px solid var(--hub-border); }
+  .version-item { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  p, details, span { font-size: 13px; color: var(--hub-muted); margin-top: 4px; }
+  span { margin-left: 8px; }
+  summary { cursor: pointer; width: fit-content; }
+  code { display: block; margin-top: 6px; }
+  .current, .link { color: var(--hub-accent); }
+  .missing { color: var(--danger); }
+  .link { flex-shrink: 0; font-weight: 550; }
+  button { min-height: 38px; }
+  .confirmation { padding: 14px 16px 6px; background: var(--hub-frame); border-radius: 8px; margin-top: 12px; }
+  .confirmation button { margin: 5px 20px 0 0; }
+</style>

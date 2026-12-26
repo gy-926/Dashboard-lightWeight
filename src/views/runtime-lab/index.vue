@@ -2,6 +2,7 @@
   import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, provide, ref, watch } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { useMenuStore } from '@/layouts/modules/global-menu/store';
+  import { useRuntimeMonitor } from '@/store/modules/runtime-monitor';
   import { useWorkspaceActivity } from '@/store/modules/workspace-activity';
   import HostedRemoteVue from '@/runtime/page-host/HostedRemoteVue.vue';
   import HostedIframe from '@/runtime/page-host/HostedIframe.vue';
@@ -14,6 +15,7 @@
   defineOptions({ name: 'runtime-lab' });
   const menu = useMenuStore();
   const activity = useWorkspaceActivity();
+  const { capture } = useRuntimeMonitor();
   const router = useRouter();
   const route = useRoute();
   const active = ref(true);
@@ -30,10 +32,12 @@
   const instances = computed(() => Object.values(pages.value).filter((page): page is Instance => !!page));
   const count = computed(() => instances.value.length);
   let nextId = 1;
+  let generation = 0;
   let reportFrame: HTMLIFrameElement | undefined;
 
   function setDirty(value: boolean) {
     dirty.value = value;
+    if (pages.value.vue) capture.update(pages.value.vue.key, value);
     menu.setTabDirty('/runtime-lab', value);
   }
   provide(Symbol.for('gavinyin.lab.dirty'), setDirty);
@@ -49,30 +53,62 @@
   function log(item: Instance, action: string) {
     activity.record('lab', descriptors[item.descriptor.type].title + ' #' + item.id + ' ' + action);
   }
-  function open(type: HostedPageType) {
-    if (current.value && type !== selected.value) log(current.value, '转入后台');
-    selected.value = type;
-    if (pages.value[type]) {
-      log(pages.value[type], '恢复显示');
-      return;
-    }
+  function create(type: HostedPageType) {
     const id = nextId++;
     const key = 'lab-' + type + '-' + id;
     const descriptor = { type, tabKey: key, path: '/runtime-lab', url: descriptors[type].url };
     pages.value[type] = { id, key, descriptor };
+    capture.create(key, { source: 'lab', type, title: descriptors[type].title, path: descriptor.path });
+    capture.setActive(key, active.value && selected.value === type);
   }
-  async function release(refresh: boolean) {
-    const page = current.value;
-    if (!page) return;
+  function open(type: HostedPageType) {
+    if (current.value && type !== selected.value) {
+      capture.setActive(current.value.key, false);
+      log(current.value, '转入后台');
+    }
+    selected.value = type;
+    const page = pages.value[type];
+    if (!page) return create(type);
+    capture.setActive(page.key, active.value);
+    log(page, '恢复显示');
+  }
+  async function release(refresh: boolean, page = current.value) {
+    if (!page) return false;
+    const version = generation;
     const type = page.descriptor.type;
     if (type === 'vue') setDirty(false);
     if (type === 'webview') reportFrame = undefined;
-    destroyHostedPageLifecycle(page.key, refresh ? 'refresh' : 'close');
+    const reason = refresh ? 'refresh' : 'close';
+    destroyHostedPageLifecycle(page.key, reason);
+    capture.destroy(page.key, reason);
     delete pages.value[type];
     await nextTick();
+    if (generation !== version) return false;
     log(page, refresh ? '已销毁 · 刷新' : '已销毁 · 关闭');
-    if (refresh && active.value && selected.value === type) open(type);
+    if (refresh && !pages.value[type]) create(type);
+    return true;
   }
+
+  function dispose(reason: 'close' | 'logout') {
+    generation++;
+    setDirty(false);
+    reportFrame = undefined;
+    for (const item of instances.value) {
+      destroyHostedPageLifecycle(item.key, reason);
+      capture.destroy(item.key, reason);
+      if (reason === 'close') log(item, '已销毁 · 退出演示');
+    }
+    pages.value = {};
+  }
+  const unregister = capture.register('lab', async (key, action) => {
+    const item = instances.value.find(page => page.key === key);
+    if (!item) return false;
+    if (action === 'open') {
+      const type = item.descriptor.type;
+      return !(await router.push({ path: '/runtime-lab', query: { page: type === 'webview' ? 'iframe' : type } }));
+    }
+    return release(action === 'refresh', item);
+  }, () => dispose('logout'));
 
   // Keep the real iframe in the DOM even when Vue parks its parent in KeepAlive.
   function pageFromRoute() {
@@ -90,7 +126,10 @@
   }
   onDeactivated(() => {
     active.value = false;
-    if (current.value) log(current.value, '转入后台');
+    if (current.value) {
+      capture.setActive(current.value.key, false);
+      log(current.value, '转入后台');
+    }
   });
   onActivated(() => {
     if (active.value) return;
@@ -98,8 +137,8 @@
     open(pageFromRoute() ?? selected.value);
   });
   onBeforeUnmount(() => {
-    setDirty(false);
-    for (const item of instances.value) log(item, '已销毁 · 退出演示');
+    unregister();
+    dispose('close');
   });
 </script>
 

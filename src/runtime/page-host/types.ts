@@ -1,5 +1,7 @@
 import type { Ref } from 'vue';
 
+export const PAGE_HOST_RESIDENT_LIMIT = 15;
+
 export type HostedPageType = 'webview' | 'vue' | 'umd';
 
 export type PageIdentityQueryValue = string | string[] | null | undefined;

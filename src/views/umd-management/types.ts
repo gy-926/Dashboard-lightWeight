@@ -1,14 +1,26 @@
+import type { UmdVersionRecord } from '@/api/dashboard-functions';
+
+export interface WizardProps {
+  versions: UmdVersionRecord[];
+  onImported: () => Promise<void>;
+  sourceUrl?: string;
+  componentName?: string;
+}
+
+export interface PackageComponent {
+  name: string;
+  zhName: string;
+  description: string;
+  icon: string;
+  available: boolean;
+}
+
 export interface AnalyzedLibrary {
   name: string;
-  url: string;
-  status: 'pending' | 'loading' | 'success' | 'error';
-  error?: string;
-  manifest?: any;
-  componentsMap?: Record<string, any>;
-  componentsDetailed?: any[];
-  componentKeys?: string[];
-  registeredCount?: number;
-  rawFile?: File; // 用于保存原始文件以便上传
-  isUploading?: boolean; // 上传状态
-  versionOverride?: string;
+  manifest: Record<string, unknown>;
+  components: PackageComponent[];
+  vueVersion: string;
+  echartsVersion?: string;
 }
+
+export type SourceKind = 'file' | 'url' | 'example' | 'installed';

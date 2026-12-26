@@ -44,6 +44,8 @@ const labelSlots = [
   'thead th, tbody td:nth-child(3) > span',
 ].join(', ');
 
+export { labels as demoLabels, labelSlots };
+
 function decorate(root: HTMLElement) {
   const wrapper = root.querySelector('.kivii-demo-lib-wrapper');
   if (!wrapper) return;

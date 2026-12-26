@@ -116,6 +116,8 @@ describe('showcase script registration and retry', () => {
     expect(app.component('HostInteractionDemo')).toBe(existing);
     expect(scripts).toHaveLength(0);
     expect(remoteLibraries.value).toHaveLength(1);
+    expect(remoteLibraries.value[0]?.loadedAt).toBeGreaterThan(0);
+    expect(remoteLibraries.value[0]?.durationMs).toBeGreaterThanOrEqual(0);
     expect(remoteLibraries.value[0]).toMatchObject({ url: scriptUrl, status: 'success', registeredCount: 3 });
   });
 

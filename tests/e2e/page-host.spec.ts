@@ -524,3 +524,25 @@ test('menu 401 with expired refresh session returns to login instead of an empty
   await expect(page.getByPlaceholder('请输入邮箱')).toBeVisible();
   await expect(page.getByText('菜单加载失败', { exact: true })).toHaveCount(0);
 });
+
+test('runtime monitor can reopen, refresh and release a hosted page', async ({ page }) => {
+  const frame = page.frameLocator('iframe[src$="/e2e/page-a.html"]');
+  const monitor = page.locator('.runtime-monitor');
+  const button = (name: string) => monitor.getByRole('button', {name, exact: true});
+  const inspect = () => page.goto('/entry/page-host-e2e#/runtime-monitor');
+  await frame.locator('#draft').fill('kept');
+  await inspect();
+  await expect(monitor.locator('.residents')).toContainText('业务 1 · 演示 0');
+  await button('打开表单页面 A').click();
+  await expect(frame.locator('#draft')).toHaveValue('kept');
+  await inspect();
+  await button('刷新表单页面 A').click();
+  await button('确认刷新').click();
+  await expect(page).toHaveURL(new RegExp(`#${firstPath}$`));
+  await expect(frame.locator('#draft')).toHaveValue('');
+  await inspect();
+  await button('关闭表单页面 A实例').click();
+  await button('确认关闭').click();
+  await expect(page.locator('#page-host-root iframe')).toHaveCount(0);
+  await expect(monitor.getByText('暂无驻留实例')).toBeVisible();
+});

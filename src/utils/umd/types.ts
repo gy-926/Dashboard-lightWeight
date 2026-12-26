@@ -10,6 +10,10 @@ export interface RemoteLibraryInfo {
   componentsDetailed?: any[];
   componentKeys?: string[];
   registeredCount?: number;
+  /** 从调用加载器到注册完成或失败，包含脚本执行与校验。 */
+  durationMs?: number;
+  /** 最近一次成功完成注册的时间。 */
+  loadedAt?: number;
 }
 
 export interface ComponentConfig {

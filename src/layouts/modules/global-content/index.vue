@@ -118,6 +118,7 @@
       'home',
       'umd-management',
       'umd-showcase',
+      'runtime-monitor',
       'umd-menu-config',
       'feature-list',
       'user-list',

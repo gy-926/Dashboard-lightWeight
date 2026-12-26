@@ -108,7 +108,7 @@
   });
 
   // 暴露 reload 方法
-  defineExpose({ reload: loadRemoteComponent });
+  defineExpose({ reload: loadRemoteComponent, loadFailed: computed(() => !!componentError.value) });
 </script>
 
 <template>

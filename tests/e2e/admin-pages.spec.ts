@@ -183,6 +183,8 @@ test('closing a pending UMD analysis does not repopulate a reopened dialog', asy
   const responseReady = new Promise<void>(resolve => {
     release = resolve;
   });
+  let done!: () => void;
+  const settled = new Promise<void>(resolve => { done = resolve; });
   await page.route('**/slow.umd.js*', async route => {
     await responseReady;
     await route.fulfill({
@@ -193,10 +195,10 @@ test('closing a pending UMD analysis does not repopulate a reopened dialog', asy
         manifest: { libName: 'LatePackage', version: '1.0.0', componentsDetailed: [{ name: 'LatePanel' }] }
       };
     `,
-    });
+    }).finally(done);
   });
   await page.goto('/#/umd-management');
-  await page.getByRole('button', { name: '分析 UMD 包', exact: true }).click();
+  await page.getByRole('button', { name: '接入模块', exact: true }).click();
   const input = page.getByPlaceholder(
     '请输入远程 UMD 文件的 URL，例如: https://example.com/component.umd.js'
   );
@@ -205,22 +207,19 @@ test('closing a pending UMD analysis does not repopulate a reopened dialog', asy
   await page.getByRole('button', { name: '读取远程文件' }).click();
   await requested;
   await page.getByRole('button', { name: '关闭分析弹窗' }).click();
-  await page.getByRole('button', { name: '分析 UMD 包', exact: true }).click();
-  const received = page.waitForResponse('**/slow.umd.js*');
+  await page.getByRole('button', { name: '接入模块', exact: true }).click();
+
   release();
-  await received;
+  await settled;
   await expect(input).toHaveValue('');
-  await expect(page.getByText('暂无分析记录，请在上方输入URL或上传文件')).toBeVisible();
+  await expect(page.getByText('拖放 UMD 文件到这里')).toBeVisible();
   await expect(page.getByText('LatePackage', { exact: true })).toHaveCount(0);
 });
 
 test('UMD activation remains visible when the new script fails to load', async ({ page }) => {
-  let activated = false;
-  let feedback = '';
-  page.on('dialog', async dialog => {
-    feedback = dialog.message();
-    await dialog.accept();
-  });
+  let activations = 0;
+  let available = false;
+  const sourceUrl = '/api/dashboard-assets/version/missing-version.umd.js';
   await page.route('**/api/dashboard-functions/umd-versions', route =>
     route.fulfill({
       json: {
@@ -234,23 +233,42 @@ test('UMD activation remains visible when the new script fails to load', async (
             sha256: 'a'.repeat(64),
             created_at: '2026-10-08',
             file_available: true,
-            is_current: activated,
+            module_key: 'example',
+            manifest: { libName: 'Example', components: ['ExamplePanel'] },
+            sourceUrl,
+            is_current: activations > 0,
           },
         ],
       },
     })
   );
   await page.route('**/api/dashboard-functions/umd-versions/version/activate', route => {
-    activated = true;
-    return route.fulfill({ json: { Results: { sourceUrl: '/missing-version.umd.js' } } });
+    activations++;
+    return route.fulfill({ json: { Results: { sourceUrl } } });
   });
   await page.route('**/missing-version.umd.js*', route =>
-    route.fulfill({ status: 503, body: 'unavailable' })
+    route.fulfill(available ? {
+      contentType: 'application/javascript',
+      body: `
+        window.__KIVII_UMD_REGISTRY__ ??= { byUrl: {}, byFileName: {} };
+        window.__KIVII_UMD_REGISTRY__.byUrl[document.currentScript.src] = {
+          manifest: {libName: 'Example', components: ['ExamplePanel']},
+          ExamplePanel: { render() { return null; } }
+        };`,
+    } : { status: 503, body: 'unavailable' })
   );
   await page.goto('/#/umd-management');
-  await page.getByRole('button', { name: '启用版本' }).click();
-  await expect(page.getByText('当前版本', { exact: true })).toBeVisible();
-  await expect.poll(() => feedback).toContain('版本已启用，但组件加载失败');
+  await page.locator('.module-row').filter({ hasText: 'Example' }).getByRole('button', {name: '详情'}).click();
+  const drawer = page.locator('.module-drawer');
+  await drawer.getByRole('button', { name: '启用版本', exact: true }).click();
+  expect(activations).toBe(0);
+  await drawer.getByRole('button', { name: '确认启用' }).click();
+  await expect(drawer.getByText('当前版本', { exact: true })).toBeVisible();
+  await expect(drawer.getByRole('alert')).toContainText('版本已启用，但组件加载失败');
+  available = true;
+  await drawer.getByRole('button', { name: '重试加载' }).click();
+  await expect(drawer.getByText(/组件加载成功/)).toBeVisible();
+  expect(activations).toBe(1);
 });
 
 test('failed inline menu saves keep the edited value and display feedback', async ({ page }) => {
