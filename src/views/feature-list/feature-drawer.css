@@ -1,0 +1,85 @@
+.feature-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  padding: 0;
+  width: min(600px, 100%);
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+  background: var(--hub-paper);
+  color: var(--hub-ink);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.feature-drawer::backdrop { background: rgb(15 24 44 / 35%); }
+form { --inset: 24px; display: flex; flex-direction: column; height: 100%; }
+header, nav, footer, .parameters > div, .department-heading { display: flex; align-items: center; gap: 12px; }
+header, .parameters > div, .department-heading { justify-content: space-between; }
+header, nav, footer { padding-inline: var(--inset); flex-shrink: 0; }
+header { padding-block: 18px 8px; }
+header > div { min-width: 0; }
+.access-only header { padding-bottom: 16px; border-bottom: 1px solid var(--hub-border); }
+.access-only .identifier { color: var(--hub-ink); font-size: 14px; }
+.access-only .departments { max-height: max(220px, 100dvh - 450px); }
+header .admin-icon { flex-shrink: 0; font-size: 18px; }
+h2 { font-size: 20px; font-weight: 650; }
+.identifier { margin-top: 3px; font-size: 12px; color: var(--hub-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+nav { gap: 24px; border-bottom: 1px solid var(--hub-border); }
+nav button { min-height: 44px; font-weight: 550; color: var(--hub-muted); border-bottom: 2px solid transparent; }
+nav button[aria-current], nav button:hover { color: var(--hub-accent); }
+nav button[aria-current] { border-color: currentColor; }
+.editor-scroll {
+  flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  position: relative; padding: 0 var(--inset); scroll-padding-block: 14px;
+}
+fieldset { min-width: 0; padding: 0; border: 0; }
+section { padding-block: 18px; }
+section + section { border-top: 1px solid var(--hub-border); }
+h3 { margin-bottom: 12px; font-size: 16px; font-weight: 600; }
+h3:focus { outline: none; }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px 16px; }
+.wide { grid-column: 1 / -1; }
+.fields label:not(.check) { display: grid; min-width: 0; gap: 6px; }
+.admin-control { width: 100%; }
+b, .invalid { color: var(--admin-danger); }
+.icon-field { position: relative; }
+.icon-field i { position: absolute; top: 50%; left: 12px; transform: translateY(-50%); color: var(--hub-accent); }
+.icon-field input { padding-left: 38px; }
+.code { font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+textarea { display: block; margin: 3px 0 6px; resize: vertical; min-height: 100px; }
+textarea[aria-invalid=true] { border-color: var(--admin-danger); }
+small, .explanation, .access-summary, .invalid { font-size: 13px; }
+small, .explanation, .no-departments { color: var(--hub-muted); }
+.check { display: flex; align-items: center; gap: 9px; min-height: 30px; cursor: pointer; }
+.check input { width: 16px; height: 16px; flex: none; }
+.explanation { margin-bottom: 12px; line-height: 1.65; }
+.department-heading { margin: 15px 0 9px; flex-wrap: wrap; gap: 4px 12px; }
+.department-heading strong { font-weight: 550; }
+.departments { max-height: min(280px, 35dvh); overflow: auto; margin-top: 8px; border: 1px solid var(--hub-border); border-radius: 8px; }
+.departments .check { min-height: 38px; padding-block: 5px; padding-right: 10px; }
+.departments .check:hover { background: var(--hub-frame); }
+.departments .check:has(:checked) { color: var(--hub-accent); background: var(--admin-tint); }
+.no-departments { text-align: center; padding: 20px; }
+.access-summary { margin-top: 12px; color: var(--hub-muted); }
+form > .admin-notice { margin: 8px var(--inset); max-height: 20vh; overflow: auto; }
+footer { border-top: 1px solid var(--hub-border); padding-block: 14px; justify-content: flex-end; }
+.dirty { margin-right: auto; color: var(--hub-muted); font-size: 13px; }
+.dirty::before { display: inline-block; content: ""; width: 7px; height: 7px; border-radius: 50%; background: #d77812; margin-right: 7px; vertical-align: 1px; }
+@media (max-width: 520px) {
+  form { --inset: 16px; }
+  header { padding-block: 12px 6px; }
+  nav { gap: 18px; }
+  .fields { grid-template-columns: minmax(0, 1fr); }
+  .check, .departments .check { min-height: 42px; }
+  .parameters .admin-link { min-height: 34px; }
+  footer { padding-block: 10px max(10px, env(safe-area-inset-bottom)); gap: 8px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .feature-drawer[open] { animation: reveal-drawer 165ms ease-out; }
+  @keyframes reveal-drawer {
+    from { transform: translateX(30px); opacity: .3; }
+    to { transform: translateX(0); opacity: 1; }
+  }
+}

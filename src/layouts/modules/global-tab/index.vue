@@ -1,13 +1,12 @@
 <script setup lang="ts">
   import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
-  import { useRoute, useRouter } from 'vue-router';
+  import { useRoute } from 'vue-router';
   import { onClickOutside, useEventListener, useResizeObserver } from '@vueuse/core';
   import { useMenuStore } from '../global-menu/store';
   import { useKiviiOpenTab } from '@/composables/useKiviiOpenTab';
 
   const store = useMenuStore();
   const route = useRoute();
-  const router = useRouter();
   const { openPath } = useKiviiOpenTab();
   const tabs = computed(() => store.tabsList);
   const strip = ref<HTMLElement>();
@@ -134,18 +133,26 @@
   type CloseAction = 'one' | 'other' | 'left' | 'right' | 'all';
   async function closeTabs(action: CloseAction, path: string) {
     closeMenu();
-    if (!tabs.value.some(tab => tab.path === path)) return;
+    const pivot = tabs.value.findIndex(tab => tab.path === path);
+    if (pivot < 0) return;
+    const remaining = tabs.value.filter((tab, index) => {
+      if (store.isTabPinned(tab.path)) return true;
+      if (action === 'one') return index !== pivot;
+      if (action === 'other') return index === pivot;
+      if (action === 'left') return index >= pivot;
+      if (action === 'right') return index <= pivot;
+      return false;
+    });
+    // 先让编辑器的离开守卫决定能否关闭。取消时保留整组标签及其草稿。
+    if (action === 'other' || !remaining.some(tab => tab.path === route.path)) {
+      const destination = remaining.find(tab => tab.path === path) ?? remaining[remaining.length - 1];
+      if (!await openPath(destination?.path ?? '/blank')) return;
+    }
     if (action === 'one') await store.removeTab(path);
     else if (action === 'other') await store.removeOtherTabs(path);
     else if (action === 'left') await store.removeLeftTabs(path);
     else if (action === 'right') await store.removeRightTabs(path);
     else await store.removeAllTabs();
-    if (!tabs.value.length) {
-      await router.push('/blank');
-    } else if (action === 'other' || !active.value) {
-      const destination = tabs.value.find(tab => tab.path === path) ?? tabs.value[tabs.value.length - 1];
-      await openPath(destination.path);
-    }
   }
 </script>
 

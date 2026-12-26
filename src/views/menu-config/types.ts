@@ -22,6 +22,7 @@ export interface FlatTreeItem {
   node: TreeNodeData;
   depth: number;
   hasChildren: boolean;
+  matchedPages: MenuRow[];
   open: boolean;
 }
 
@@ -48,6 +49,5 @@ export interface FnItem {
     SortId: number;
     Icon: string;
     Remark: string;
-    ParametersText: string;
   };
 }

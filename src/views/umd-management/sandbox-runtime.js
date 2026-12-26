@@ -29,6 +29,15 @@ window.addEventListener('message', async function init(event) {
   }
 
   try {
+    const { primary, icons } = event.data;
+    if (primary && CSS.supports('color', primary)) {
+      document.documentElement.style.setProperty('--color-primary', primary);
+    }
+    if (icons) {
+      const style = document.createElement('style');
+      style.textContent = icons;
+      document.head.append(style);
+    }
     await loadScript(event.data.vue);
     window.vue = window.Vue;
     if (event.data.echarts) await loadScript(event.data.echarts);

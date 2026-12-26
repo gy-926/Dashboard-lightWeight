@@ -1,0 +1,101 @@
+/* Loaded with AdminPageHeader so the login page and embedded modules stay independent. */
+.admin-page {
+  --admin-line: color-mix(in srgb, var(--hub-muted) 30%, var(--hub-paper));
+  --admin-tint: color-mix(in srgb, var(--hub-accent) 6%, var(--hub-paper));
+  --admin-danger: #b3322b;
+  --admin-success: #137258;
+  min-width: 0;
+  color: var(--hub-ink);
+  font-size: 14px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.dark .admin-page {
+  --admin-danger: #ff9a90;
+  --admin-success: #81d6bb;
+  color-scheme: dark;
+}
+.admin-page :where(button, a, summary, [role="treeitem"]):focus-visible {
+  outline: 2px solid var(--hub-accent);
+  outline-offset: 2px;
+}
+.admin-page :where(button, select, input, textarea):disabled {
+  cursor: not-allowed;
+  opacity: .55;
+}
+.admin-toolbar,
+.admin-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.admin-btn,
+.admin-icon,
+.admin-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-weight: 550;
+  white-space: nowrap;
+  line-height: 1.4;
+  min-height: 34px;
+}
+.admin-control,
+.admin-btn {
+  background: var(--hub-paper);
+  border: 1px solid var(--admin-line);
+  border-radius: 8px;
+  min-height: 38px;
+  padding-inline: 12px;
+  max-width: 100%;
+  min-width: 0;
+  color: var(--hub-ink);
+}
+.admin-btn i { font-size: 13px; }
+select.admin-control { padding-right: 6px; cursor: pointer; }
+textarea.admin-control { padding-block: 9px; }
+.admin-control::placeholder { color: var(--hub-muted); }
+.admin-control:focus-within {
+  border-color: var(--hub-accent);
+  outline: 3px solid color-mix(in srgb, var(--hub-accent) 13%, transparent);
+}
+.admin-icon { width: 34px; border-radius: 7px; color: var(--hub-muted); }
+.admin-link { color: var(--hub-accent); }
+.admin-link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
+.admin-btn:hover:not(:disabled) { border-color: var(--hub-accent); color: var(--hub-accent); }
+.admin-icon:hover:not(:disabled) { background: var(--admin-tint); color: var(--hub-accent); }
+:is(.admin-btn, .admin-icon, .admin-link).danger { color: var(--admin-danger); }
+.admin-btn.danger:hover:not(:disabled),
+.admin-icon.danger:hover:not(:disabled) {
+  color: var(--admin-danger);
+  border-color: currentColor;
+  background: color-mix(in srgb, var(--admin-danger) 7%, var(--hub-paper));
+}
+.admin-btn.primary,
+.admin-btn.primary:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--color-primary);
+  color: white;
+}
+.admin-btn.primary:hover:not(:disabled) { filter: brightness(1.12); }
+.admin-notice {
+  --notice-tone: var(--hub-accent);
+  background: color-mix(in srgb, var(--notice-tone) 7%, var(--hub-paper));
+  color: var(--notice-tone);
+  padding: 10px 14px;
+  border-radius: 8px;
+}
+.admin-notice.error { --notice-tone: var(--admin-danger); }
+.admin-notice.success { --notice-tone: var(--admin-success); }
+.admin-empty { padding: 48px 16px; text-align: center; color: var(--hub-muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .admin-btn, .admin-icon, .admin-control {
+    transition: background-color 140ms, color 140ms, border-color 140ms, filter 140ms;
+  }
+}
+@media (pointer: coarse) {
+  .admin-btn, .admin-control, .admin-link { min-height: 42px; }
+}

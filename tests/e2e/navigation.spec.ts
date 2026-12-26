@@ -109,6 +109,9 @@ test('workspace content keeps 20px side margins on wide and narrow screens', asy
     ['runtime-lab?page=iframe', '.lab-grid'],
     ['runtime-monitor', '.runtime-monitor'],
     ['umd-management', '.module-center'],
+    ['umd-menu-config', '.umd-menu-config'],
+    ['system/feature-list', '.feature-page'],
+    ['system/menu-config', '.menu-config'],
     ['system/file-storage', 'main > .space-y-6:has(h1)'],
   ]) {
     await page.goto('/#/' + name);
@@ -125,8 +128,9 @@ test('workspace content keeps 20px side margins on wide and narrow screens', asy
           Math.round(rect.left - container.left),
           Math.round(container.left + parent.clientWidth - rect.right),
           parent.scrollWidth - parent.clientWidth,
+          element.matches('.admin-page') ? element.scrollWidth - element.clientWidth : 0,
         ];
-      }), { message: name + ' at ' + width }).toEqual([20, 20, 0]);
+      }), { message: name + ' at ' + width }).toEqual([20, 20, 0, 0]);
     }
   }
 });

@@ -44,6 +44,7 @@ export async function getRootMenu(): Promise<MenuItem[]> {
 export async function generateDynamicRoutes(): Promise<{
   constantRoutes: RouteRecordRaw[];
   authRoutes: RouteRecordRaw[];
+  runtimeRoutes: RouteRecordRaw[];
   initialRedirect: string | null;
 }> {
   // 等待后台 UMD 组件加载完成，确保能正确生成 UMD 路由
@@ -65,7 +66,8 @@ export async function generateDynamicRoutes(): Promise<{
       children: route.children.filter(child => child.path !== 'system' || isSuperAdmin),
     } satisfies RouteRecordRaw;
   });
-  const authRoutes: RouteRecordRaw[] = [...visibleAutoRoutes, ...vueRoutes, ...umdVueRoutes];
+  const runtimeRoutes = [...vueRoutes, ...umdVueRoutes];
+  const authRoutes = [...visibleAutoRoutes, ...runtimeRoutes];
 
   // 保存自动启动配置；首页接入另行实现。
   const kvid = menuRootKvid.value ? await fetchAutoStartupKvid(menuRootKvid.value) : null;
@@ -74,6 +76,7 @@ export async function generateDynamicRoutes(): Promise<{
   return {
     constantRoutes: getStaticRoutes(),
     authRoutes,
+    runtimeRoutes,
     initialRedirect: null, // 保持当前首页介绍页的行为
   };
 }

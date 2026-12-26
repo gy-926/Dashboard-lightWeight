@@ -47,6 +47,8 @@ let routesLoadPromise: Promise<void> | null = null;
 let originalAuthRoutes: RouteRecordRaw[] = []; // 保存原始路由树
 let targetNavigation: string | null = null; // 目标导航路径（用于刷新时保存原路径）
 let dynamicRouteNames: string[] = []; // 记录动态添加的路由名，用于重置时清理
+let runtimeRoutes: RouteRecordRaw[] = [];
+let menuRevision = 0;
 let routeGeneration = 0;
 
 // 递归收集所有路由的 name
@@ -95,12 +97,13 @@ async function initRoutes() {
       // 优先使用 targetNavigation（来自 guards），否则使用当前路由
       const restorePath = targetNavigation || router.currentRoute.value.path;
 
-      const { constantRoutes, authRoutes, initialRedirect } = await generateDynamicRoutes();
+      const { constantRoutes, authRoutes, runtimeRoutes: runtime, initialRedirect } = await generateDynamicRoutes();
 
       if (generation !== routeGeneration) return;
 
       // 保存原始路由树，用于构建菜单
       originalAuthRoutes = authRoutes;
+      runtimeRoutes = runtime;
 
       // 使用递归方式添加路由，保持父子关系
       addRouteWithChildren(router, authRoutes);
@@ -204,7 +207,7 @@ async function initRoutes() {
 }
 
 // 更新菜单
-async function updateMenuFromRoutes(generation: number) {
+async function updateMenuFromRoutes(generation: number, propagateError = false) {
   try {
     const { useMenuStore } = await import('@/layouts/modules/global-menu/store');
     if (generation !== routeGeneration) return;
@@ -248,8 +251,39 @@ async function updateMenuFromRoutes(generation: number) {
 
     menuStore.setMenuFromRoutes(validRoutes);
   } catch (e) {
+    if (propagateError) throw e;
     console.warn('[Router] 更新菜单失败:', e);
   }
+}
+
+// 保存菜单只替换服务端和自动发现的路由。保留工作台布局、编辑器守卫、打开的标签和保活实例。
+export async function refreshWorkspaceMenus(): Promise<void> {
+  const generation = routeGeneration;
+  const revision = ++menuRevision;
+  const next = await generateDynamicRoutes();
+  if (generation !== routeGeneration || revision !== menuRevision || !dynamicRoutesLoaded) return;
+
+  // 先获取完整的可见菜单，再替换匹配器。请求失败时仍可使用原有导航。
+  const replaceRuntime = (routes: RouteRecordRaw[]) => {
+    for (const route of routes) router.addRoute(route);
+  };
+  const removeRuntime = (routes: RouteRecordRaw[]) => {
+    for (const route of routes) {
+      if (route.name && router.hasRoute(route.name)) router.removeRoute(route.name);
+    }
+  };
+  removeRuntime(runtimeRoutes);
+  try {
+    replaceRuntime(next.runtimeRoutes);
+  } catch (error) {
+    removeRuntime(next.runtimeRoutes);
+    replaceRuntime(runtimeRoutes);
+    throw error;
+  }
+  runtimeRoutes = next.runtimeRoutes;
+  originalAuthRoutes = next.authRoutes;
+  dynamicRouteNames = collectRouteNames(originalAuthRoutes);
+  await updateMenuFromRoutes(generation, true);
 }
 
 // 重置并重新加载动态路由（登录成功后调用）
@@ -279,6 +313,7 @@ export async function reloadDynamicRoutes(): Promise<void> {
     }
   });
   dynamicRouteNames = [];
+  runtimeRoutes = [];
   originalAuthRoutes = [];
 
   // 4. 重置标志，允许重新加载
@@ -302,6 +337,7 @@ export function clearDynamicRoutesState(): void {
     }
   });
   dynamicRouteNames = [];
+  runtimeRoutes = [];
   originalAuthRoutes = [];
 
   dynamicRoutesLoaded = false;

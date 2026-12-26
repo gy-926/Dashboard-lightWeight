@@ -1,97 +1,97 @@
 import { defineStore } from 'pinia';
 import { ref, watch } from 'vue';
 
-// 单个 UMD 库的配置
 interface LibConfig {
   enabled: boolean;
   components: Record<string, boolean>;
 }
 
-// 全量配置：key 为库名
 type UmdMenuConfig = Record<string, LibConfig>;
-
 const STORAGE_KEY = 'kivii-umd-menu-config';
 
+// Names come from UMD manifests. Treat even "__proto__" as a literal key.
+function dictionary<T>(): Record<string, T> {
+  return Object.create(null);
+}
+
 function loadFromStorage(): UmdMenuConfig {
+  const config = dictionary<LibConfig>();
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    return saved ? JSON.parse(saved) : {};
+    const data = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return config;
+    for (const name of Object.keys(data)) {
+      const item = data[name];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const components = dictionary<boolean>();
+      for (const [key, value] of Object.entries(item.components || {})) {
+        if (value === false) components[key] = false;
+      }
+      config[name] = { enabled: item.enabled !== false, components };
+    }
   } catch {
-    return {};
+    // A damaged or unavailable local cache must not prevent the sidebar loading.
   }
+  return config;
 }
 
 export const useUmdMenuConfigStore = defineStore('umd-menu-config', () => {
   const config = ref<UmdMenuConfig>(loadFromStorage());
+  const storageError = ref(false);
 
-  // 变更时自动持久化
-  watch(
-    config,
-    val => {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(val));
-      } catch (e) {
-        console.warn('[UmdMenuConfig] 保存失败:', e);
-      }
-    },
-    { deep: true }
-  );
+  watch(config, value => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
+      storageError.value = false;
+    } catch {
+      storageError.value = true;
+    }
+  }, { deep: true });
 
-  // ——— 读取器（undefined = 默认可见）———
-
-  /** 库整体是否可见 */
   function isLibVisible(libName: string): boolean {
     return config.value[libName]?.enabled !== false;
   }
 
-  /** 单个组件是否可见（库不可见时组件也不可见） */
   function isComponentVisible(libName: string, compName: string): boolean {
-    if (!isLibVisible(libName)) return false;
-    return config.value[libName]?.components?.[compName] !== false;
+    return isLibVisible(libName) && config.value[libName]?.components?.[compName] !== false;
   }
 
-  // ——— 操作 ———
+  function update(libName: string, enabled: boolean, components: LibConfig['components']) {
+    if (enabled && !Object.keys(components).length) delete config.value[libName];
+    else config.value[libName] = { enabled, components };
+  }
 
-  /** 切换整个库的可见状态 */
   function toggleLib(libName: string) {
-    const nowVisible = isLibVisible(libName);
-    if (!config.value[libName]) {
-      config.value[libName] = { enabled: false, components: {} };
-    } else {
-      config.value[libName] = { ...config.value[libName], enabled: !nowVisible };
-    }
+    update(libName, !isLibVisible(libName), config.value[libName]?.components ?? dictionary<boolean>());
   }
 
-  /** 切换单个组件的可见状态 */
+  function setComponents(libName: string, names: string[], visible: boolean, allNames = names) {
+    if (!names.length || (!visible && !isLibVisible(libName))) return;
+    const components = Object.assign(dictionary<boolean>(), config.value[libName]?.components);
+    // Reopening part of a hidden library must not reveal siblings outside a search.
+    if (!isLibVisible(libName)) {
+      for (const name of allNames) components[name] = false;
+    }
+    for (const name of names) {
+      if (visible) delete components[name];
+      else components[name] = false;
+    }
+    update(libName, true, components);
+  }
+
   function toggleComponent(libName: string, compName: string) {
-    const nowVisible = isComponentVisible(libName, compName);
-    if (!config.value[libName]) {
-      // 库尚未有配置记录：初始化为"库开启，此组件关闭"
-      config.value[libName] = { enabled: true, components: { [compName]: false } };
-      return;
-    }
-    config.value[libName].components[compName] = !nowVisible;
+    setComponents(libName, [compName], !isComponentVisible(libName, compName));
   }
 
-  /** 重置某个库的配置（回到默认全部可见） */
   function resetLib(libName: string) {
-    if (config.value[libName]) {
-      delete config.value[libName];
-    }
+    delete config.value[libName];
   }
 
-  /** 重置所有配置 */
   function resetAll() {
-    config.value = {};
+    config.value = dictionary<LibConfig>();
   }
 
   return {
-    config,
-    isLibVisible,
-    isComponentVisible,
-    toggleLib,
-    toggleComponent,
-    resetLib,
-    resetAll,
+    config, storageError, isLibVisible, isComponentVisible, toggleLib,
+    toggleComponent, setComponents, resetLib, resetAll,
   };
 });

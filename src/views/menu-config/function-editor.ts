@@ -1,217 +1,119 @@
 import { computed, ref } from 'vue';
 import { deleteMenu, saveMenu } from '@/api/dashboard-admin';
-import { clearDynamicRoutesCache } from '@/router/routes';
-import type { MenuRow, Param, FnItem } from './types';
+import type { Param, FnItem } from './types';
 import type { MenuConfigState } from './state';
-import { clampMinZero, paramsArrayToObject, normalizeParametersToParams } from './model';
-import type { useMenuTree } from './tree';
+import { clampMinZero, paramsArrayToObject, validateParameters } from './model';
 import type { useMenuDialog } from './dialog';
 
 export function useMenuFunctionEditor(
   state: MenuConfigState,
-  actions: Pick<ReturnType<typeof useMenuTree>, 'loadTree'> &
-    Pick<ReturnType<typeof useMenuDialog>, 'showAlert' | 'showConfirm'>
+  { showAlert, showConfirm, syncNavigation }: Pick<ReturnType<typeof useMenuDialog>, 'showAlert' | 'showConfirm'> &
+    { syncNavigation(message: string): Promise<void> }
 ) {
-  const { menuRows, params, showParamForm, newParam, functions } = state;
-  const { loadTree, showAlert, showConfirm } = actions;
-  function addParam() {
-    showParamForm.value = true;
-    newParam.value = { name: '', value: '' };
+  const { menuRows, functions, saving, busy, params } = state;
+
+  async function clearParams() {
+    if (await showConfirm('清空后，保存菜单将移除全部运行参数。', '清空运行参数？', '确认清空')) params.value = [];
   }
 
-  function confirmAddParam() {
-    if (!newParam.value.name.trim()) return;
-    params.value.push({ ...newParam.value });
-    showParamForm.value = false;
-    newParam.value = { name: '', value: '' };
-  }
-
-  function removeParam(idx: number) {
-    params.value.splice(idx, 1);
-  }
-
-  function clearParams() {
-    params.value = [];
-    showParamForm.value = false;
-    newParam.value = { name: '', value: '' };
-  }
-
-  async function removeFunction(idx: number) {
-    const fn = functions.value[idx];
-    if (!fn?.Kvid) {
-      functions.value.splice(idx, 1);
-      return;
-    }
-
-    if (!(await showConfirm(`确定要删除关联功能“${fn.DisplayName || fn.Kvid}”吗？`, '确认删除'))) {
-      return;
-    }
-
+  async function removeFunction(fn: FnItem) {
+    if (busy.value || !await showConfirm('从当前目录移除“' + fn.DisplayName + '”及其菜单参数。原功能会保留。', '确认移除关联？', '移除关联')) return;
+    saving.value = true;
     try {
       await deleteMenu(fn.Kvid);
-      await loadTree();
-      clearDynamicRoutesCache();
-    } catch (e: any) {
-      await showAlert('删除失败：' + (e?.message || e), '删除失败');
+      menuRows.value = menuRows.value.filter(row => row.kvid !== fn.Kvid);
+      functions.value = functions.value.filter(row => row.Kvid !== fn.Kvid);
+      state.page.value = Math.min(state.page.value, state.totalPages.value);
+      await syncNavigation('已移除“' + fn.DisplayName + '”的关联。');
+    } catch (error) {
+      await showAlert('删除失败：' + (error instanceof Error ? error.message : String(error)), '删除失败');
+    } finally {
+      saving.value = false;
     }
   }
 
-  function addFunctionParam(fn: FnItem) {
-    fn.Parameters = Array.isArray(fn.Parameters) ? fn.Parameters : [];
-    fn.Parameters.push({ name: '', value: '' });
-  }
-
-  function removeFunctionParam(fn: FnItem, idx: number) {
-    fn.Parameters = Array.isArray(fn.Parameters) ? fn.Parameters : [];
-    fn.Parameters.splice(idx, 1);
-  }
-
-  function clearFunctionParams(fn: FnItem) {
-    fn.Parameters = [];
-  }
-
-  function makeFnSnapshot(fn: FnItem) {
-    return {
-      DisplayName: String(fn?.DisplayName ?? ''),
-      SortId: clampMinZero(fn?.SortId),
-      Icon: String(fn?.Icon ?? ''),
-      Remark: String(fn?.Remark ?? ''),
-      ParametersText: JSON.stringify(paramsArrayToObject(fn?.Parameters ?? [])),
+  function startFnEdit(fn: FnItem, field: NonNullable<FnItem['__editing']>) {
+    if (busy.value || fn.__editing) return;
+    fn.__snapshot = {
+      DisplayName: fn.DisplayName, SortId: fn.SortId, Icon: fn.Icon, Remark: fn.Remark,
     };
+    fn.__editing = field;
+  }
+  function cancelFnEdit(fn: FnItem) {
+    if (fn.__saving) return;
+    if (fn.__snapshot) Object.assign(fn, fn.__snapshot);
+    fn.__editing = '';
   }
 
-  async function updateFnItem(fn: FnItem, nextSnapshot?: FnItem['__snapshot']) {
+  async function updateFnItem(fn: FnItem, patch: Partial<FnItem> = {}) {
     const raw = fn.__raw;
-    if (!raw?.kvid || fn.__saving) return false;
-
-    const payload: MenuRow = {
-      ...raw,
-      display_name: fn.DisplayName || null,
-      icon: fn.Icon || null,
-      sort_order: clampMinZero(fn.SortId),
-      remark: fn.Remark || null,
-      parameters: paramsArrayToObject(fn.Parameters),
-    };
-
+    if (!raw || busy.value) return false;
+    const next = { ...fn, ...patch };
     fn.__saving = true;
     try {
-      await saveMenu(payload);
-      fn.__raw = payload;
-      fn.__snapshot = nextSnapshot ?? makeFnSnapshot(fn);
-      const target = menuRows.value.find(item => item.kvid === payload.kvid);
-      if (target) Object.assign(target, payload);
+      const saved = await saveMenu({
+        ...raw, display_name: next.DisplayName.trim() || null, sort_order: clampMinZero(next.SortId),
+        icon: next.Icon.trim() || null, remark: next.Remark.trim() || null,
+        parameters: patch.Parameters ? paramsArrayToObject(patch.Parameters) : raw.parameters,
+      });
+      fn.__raw = saved;
+      Object.assign(fn, patch);
+      fn.DisplayName = saved.display_name || saved.title;
+      fn.SortId = saved.sort_order;
+      fn.__editing = '';
+      const target = menuRows.value.find(item => item.kvid === fn.Kvid);
+      if (target) Object.assign(target, saved);
       functions.value = [...functions.value].sort((a, b) => a.SortId - b.SortId);
-      clearDynamicRoutesCache();
+      await syncNavigation('已保存关联功能“' + fn.DisplayName + '”。');
       return true;
-    } catch (e: any) {
-      await showAlert('保存失败：' + (e?.message || e), '保存失败');
+    } catch (error) {
+      await showAlert('保存失败：' + (error instanceof Error ? error.message : String(error)), '保存失败');
       return false;
     } finally {
       fn.__saving = false;
     }
   }
 
-  function startFnEdit(fn: FnItem, field: NonNullable<FnItem['__editing']>) {
-    if (!fn.__snapshot) fn.__snapshot = makeFnSnapshot(fn);
-    fn.__editing = field;
-  }
-
   async function commitFnEdit(fn: FnItem) {
+    if (!fn.__editing || busy.value) return;
     fn.SortId = clampMinZero(fn.SortId);
-    const before = fn.__snapshot ?? makeFnSnapshot(fn);
-    const after = makeFnSnapshot(fn);
-    const changed =
-      before.DisplayName !== after.DisplayName ||
-      before.SortId !== after.SortId ||
-      before.Icon !== after.Icon ||
-      before.Remark !== after.Remark ||
-      before.ParametersText !== after.ParametersText;
-    if (!changed || (await updateFnItem(fn, after))) fn.__editing = '';
+    const before = fn.__snapshot;
+    if (before && before.DisplayName === fn.DisplayName && before.SortId === fn.SortId &&
+      before.Icon === fn.Icon && before.Remark === fn.Remark) {
+      fn.__editing = '';
+      return;
+    }
+    if (!fn.DisplayName.trim()) return showAlert('显示名称不能为空');
+    await updateFnItem(fn);
   }
 
-  const fnParamEditorOpen = ref(false);
   const fnParamEditorTarget = ref<FnItem | null>(null);
   const fnParamDraft = ref<Param[]>([]);
-  const fnParamEditorTitle = computed(() => fnParamEditorTarget.value?.DisplayName ?? '');
-
-  function formatFnParameters(list: Param[]): string {
-    const pairs = (Array.isArray(list) ? list : [])
-      .map(p => {
-        const n = String(p?.name ?? '').trim();
-        const v = String(p?.value ?? '').trim();
-        if (!n && !v) return '';
-        if (!n) return v;
-        if (!v) return n;
-        return `${n}:${v}`;
-      })
-      .filter(Boolean);
-    return pairs.length ? pairs.join('; ') : '';
-  }
+  const fnParamDirty = computed(() => !!fnParamEditorTarget.value &&
+    JSON.stringify(fnParamDraft.value) !== JSON.stringify(fnParamEditorTarget.value.Parameters));
 
   function openFnParamEditor(fn: FnItem) {
     fnParamEditorTarget.value = fn;
-    fnParamDraft.value = normalizeParametersToParams(fn.__raw?.parameters ?? fn.Parameters).map(
-      p => ({
-        name: String(p?.name ?? ''),
-        value: String(p?.value ?? ''),
-      })
-    );
-    fnParamEditorOpen.value = true;
+    fnParamDraft.value = fn.Parameters.map(param => ({ ...param }));
   }
-
   function closeFnParamEditor() {
-    fnParamEditorOpen.value = false;
     fnParamEditorTarget.value = null;
     fnParamDraft.value = [];
   }
-
-  function addFnParamDraft() {
-    fnParamDraft.value.push({ name: '', value: '' });
+  async function cancelFnParamEditor() {
+    if (busy.value) return;
+    if (!fnParamDirty.value || await showConfirm('本次编辑的功能参数将丢失。', '放弃参数修改？', '放弃更改')) closeFnParamEditor();
   }
-
-  function removeFnParamDraft(idx: number) {
-    fnParamDraft.value.splice(idx, 1);
-  }
-
-  function clearFnParamDraft() {
-    fnParamDraft.value = [];
-  }
-
   async function saveFnParamDraft() {
     const target = fnParamEditorTarget.value;
-    if (!target) {
-      closeFnParamEditor();
-      return;
-    }
-    target.Parameters = fnParamDraft.value
-      .map(p => ({ name: String(p?.name ?? '').trim(), value: String(p?.value ?? '').trim() }))
-      .filter(p => p.name || p.value);
-    if (await updateFnItem(target, makeFnSnapshot(target))) closeFnParamEditor();
+    if (!target) return;
+    const validation = validateParameters(fnParamDraft.value);
+    if (validation) return showAlert(validation);
+    if (await updateFnItem(target, { Parameters: fnParamDraft.value })) closeFnParamEditor();
   }
-
   return {
-    addParam,
-    confirmAddParam,
-    removeParam,
-    clearParams,
-    removeFunction,
-    addFunctionParam,
-    removeFunctionParam,
-    clearFunctionParams,
-    makeFnSnapshot,
-    updateFnItem,
-    startFnEdit,
-    commitFnEdit,
-    fnParamEditorOpen,
-    fnParamEditorTarget,
-    fnParamDraft,
-    fnParamEditorTitle,
-    formatFnParameters,
-    openFnParamEditor,
-    closeFnParamEditor,
-    addFnParamDraft,
-    removeFnParamDraft,
-    clearFnParamDraft,
-    saveFnParamDraft,
+    clearParams, removeFunction, updateFnItem, startFnEdit, cancelFnEdit, commitFnEdit,
+    fnParamEditorTarget, fnParamDirty, fnParamDraft, openFnParamEditor, closeFnParamEditor,
+    cancelFnParamEditor, saveFnParamDraft,
   };
 }

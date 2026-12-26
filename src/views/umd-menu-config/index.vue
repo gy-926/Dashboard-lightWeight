@@ -1,274 +1,236 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
-import { remoteLibraries } from '@/utils/remoteComponentLoader';
-import { useUmdMenuConfigStore } from '@/store/modules/umd-menu-config';
+  import { computed, defineAsyncComponent, onActivated, onDeactivated, ref, watch } from 'vue';
+  import { useRoute, useRouter } from 'vue-router';
+  import AdminPageHeader from '@/components/admin/AdminPageHeader.vue';
+  import AdminSearch from '@/components/admin/AdminSearch.vue';
+  import { useCurrentUser } from '@/api/nest-client';
+  import { useMenuStore } from '@/layouts/modules/global-menu/store';
+  import { useUmdMenuConfigStore } from '@/store/modules/umd-menu-config';
+  import { remoteLibraries } from '@/utils/umd/state';
+  import { moduleRows, statusLabels } from '../umd-management/modules';
+  import { versionText } from '../umd-management/display';
+  import { useUmdVersions } from '../umd-management/useUmdVersions';
+  import { businessEntries, matchesLibrary, menuLibrary, searchLibrary, type MenuLibrary } from './menu-model';
 
-const umdConfig = useUmdMenuConfigStore();
+  const UmdImportDialog = defineAsyncComponent(() => import('../umd-management/components/UmdImportDialog.vue'));
+  const router = useRouter();
+  const route = useRoute();
+  const menu = useMenuStore();
+  const config = useUmdMenuConfigStore();
+  const user = useCurrentUser();
+  const canManage = computed(() => user.value?.role === 'super_admin');
+  const { versions, versionsLoading, versionsError, loadVersions } = useUmdVersions(canManage);
 
-// 与 remoteComponentLoader.ts generateUmdRoutes 保持一致：排除元数据导出
-const EXCLUDED_KEYS = new Set([
-  'default', 'install', 'manifest', 'componentsMap',
-  'componentsDetailed', 'version', '__esModule', 'VueDemoComponent',
-]);
+  const keyword = ref('');
+  const collapsed = ref(new Set<string>());
+  const previewOpen = ref(false);
+  const preview = ref<{ url: string; component: string }>();
+  const scope = computed(() => typeof route.query.library === 'string' ? route.query.library : '');
+  const rows = computed(() => moduleRows(versions.value, remoteLibraries.value));
+  const scoped = computed(() => rows.value.filter(row => !scope.value || matchesLibrary(row, scope.value)));
+  const libraries = computed(() => scoped.value.map(row => menuLibrary(row, menu.visibleMenuList)));
+  const serverMenus = computed(() => businessEntries(rows.value, menu.visibleMenuList)
+    .filter(entry => !scope.value || (entry.row && matchesLibrary(entry.row, scope.value))));
+  const matches = computed(() => libraries.value.map(library => ({
+    library, items: searchLibrary(library, keyword.value),
+  })).filter(group => group.items.length || !keyword.value.trim()));
+  const local = computed(() => libraries.value.map(library => ({
+    library, items: library.components.filter(item => config.isComponentVisible(library.key, item.name)),
+  })));
+  const total = computed(() => libraries.value.reduce((count, lib) => count + lib.components.length, 0));
+  const visible = computed(() => local.value.reduce((count, group) => count + group.items.length, 0));
+  const matchedCount = computed(() => matches.value.reduce((count, group) => count + group.items.length, 0));
+  const checkedCount = computed(() => matches.value.reduce((count, group) => count +
+    group.items.filter(item => config.isComponentVisible(group.library.key, item.name)).length, 0));
+  const customized = computed(() => scope.value
+    ? libraries.value.some(library => config.config[library.key])
+    : Object.keys(config.config).length > 0);
 
-// 获取库中真正的功能组件 key（排除元数据字段）
-function getCompKeys(lib: any): string[] {
-  return (lib.componentKeys ?? []).filter((k: string) => !EXCLUDED_KEYS.has(k));
-}
+  function resetPreferences() {
+    if (!scope.value) return config.resetAll();
+    for (const library of libraries.value) config.resetLib(library.key);
+  }
 
-// 已成功加载且有有效功能组件的 UMD 库
-const umdLibraries = computed(() =>
-  remoteLibraries.value.filter(
-    lib => lib.status === 'success' && getCompKeys(lib).length > 0
-  )
-);
+  function toggleGroup(key: string) {
+    if (!collapsed.value.delete(key)) collapsed.value.add(key);
+  }
 
-// 展开状态：每个库默认收起
-const expandedLibs = ref<Record<string, boolean>>({});
+  function setVisible(library: MenuLibrary, names: string[], show: boolean) {
+    config.setComponents(library.key, names, show, library.components.map(component => component.name));
+  }
 
-// 从 componentsDetailed 获取组件友好名称
-function getCompDisplayName(lib: any, compName: string): string {
-  const detail = lib.componentsDetailed?.find(
-    (d: any) => d.name === compName || d.tag === compName
-  );
-  return detail?.zhName ?? detail?.displayName ?? compName;
-}
+  function setMatches(show: boolean) {
+    for (const { library, items } of matches.value) {
+      setVisible(library, items.map(item => item.name), show);
+    }
+  }
 
-// 从 componentsDetailed 获取组件描述
-function getCompDescription(lib: any, compName: string): string {
-  const detail = lib.componentsDetailed?.find(
-    (d: any) => d.name === compName || d.tag === compName
-  );
-  return detail?.description ?? '';
-}
+  function openPreview(url: string, component: string) {
+    preview.value = { url, component };
+    previewOpen.value = true;
+  }
 
-// 从 componentsDetailed 获取组件图标
-function getCompIcon(lib: any, compName: string): string {
-  const detail = lib.componentsDetailed?.find(
-    (d: any) => d.name === compName || d.tag === compName
-  );
-  const raw: string | undefined = detail?.icon;
-  return raw ?? 'fa-puzzle-piece';
-}
+  function closePreview() {
+    previewOpen.value = false;
+    preview.value = undefined;
+  }
 
-// 当前库所有可见组件的计数
-function visibleCount(lib: any): number {
-  return getCompKeys(lib).filter((k: string) =>
-    umdConfig.isComponentVisible(lib.name, k)
-  ).length;
-}
-
-// 全选 / 取消全选当前库的组件
-function toggleAllComponents(lib: any, selectAll: boolean) {
-  getCompKeys(lib).forEach((k: string) => {
-    const visible = umdConfig.isComponentVisible(lib.name, k);
-    if (selectAll && !visible) umdConfig.toggleComponent(lib.name, k);
-    if (!selectAll && visible) umdConfig.toggleComponent(lib.name, k);
+  let activated = false;
+  onActivated(() => {
+    if (activated && canManage.value) void loadVersions();
+    activated = true;
   });
-}
-
-// 当前库是否全选
-function isAllSelected(lib: any): boolean {
-  return getCompKeys(lib).every((k: string) =>
-    umdConfig.isComponentVisible(lib.name, k)
-  );
-}
+  watch(scope, () => {
+    keyword.value = '';
+    collapsed.value.clear();
+  });
+  watch(keyword, () => collapsed.value.clear());
+  watch(canManage, closePreview);
+  onDeactivated(closePreview);
 </script>
 
 <template>
-  <div class="space-y-6">
-    <!-- 页头 -->
-    <div class="flex items-center justify-between">
-      <h1 class="text-2xl font-bold text-gray-800 dark:text-white">UMD 菜单配置</h1>
-      <div class="flex items-center gap-3">
-        <span class="text-sm text-gray-500 bg-gray-100 dark:bg-gray-700 px-3 py-1 rounded-full">
-          共 {{ umdLibraries.length }} 个库
-        </span>
-        <button
-          class="flex items-center gap-2 px-4 py-2 bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-600 dark:text-gray-300 text-sm font-medium rounded-lg transition-colors"
-          @click="umdConfig.resetAll()"
-        >
-          <i class="fas fa-undo-alt" />
-          重置全部
-        </button>
-      </div>
+  <div class="umd-menu-config admin-page">
+    <AdminPageHeader title="UMD 菜单配置" description="在此浏览器中调整自动菜单的显示范围。服务器菜单和访问权限保持不变。">
+      <button class="admin-btn" :disabled="!customized" @click="resetPreferences">
+        <i class="fas fa-arrow-rotate-left" aria-hidden="true" />{{ scope ? '重置当前库' : '重置全部' }}
+      </button>
+      <RouterLink class="admin-btn" to="/umd-management">
+        模块管理<i class="fas fa-arrow-right" aria-hidden="true" />
+      </RouterLink>
+    </AdminPageHeader>
+
+    <div v-if="config.storageError" class="admin-notice error" role="alert">
+      无法保存本地偏好。当前更改仅在本次会话有效，请检查浏览器的存储设置。
+    </div>
+    <div v-if="versionsError" class="admin-notice error" role="alert">
+      服务器版本读取失败。{{ versionsError }}
+      <button class="admin-link" @click="loadVersions">重试</button>
+    </div>
+    <div v-if="scope" class="admin-notice scope">
+      <span>{{ scoped[0]?.name || (versionsLoading ? '正在查找组件库…' : '未找到指定组件库') }}</span>
+      <RouterLink class="admin-link" to="/umd-menu-config" replace>查看全部组件库</RouterLink>
     </div>
 
-    <!-- 空状态 -->
-    <div
-      v-if="umdLibraries.length === 0"
-      class="bg-white dark:bg-gray-800 rounded-xl p-12 shadow-sm text-center text-gray-500"
-    >
-      <i class="fas fa-inbox text-4xl mb-4 text-gray-300" />
-      <p>暂无已加载的远程组件库</p>
-      <p class="text-sm text-gray-400 mt-1">请先在 UMD 文件配置页面确认组件库已成功加载。</p>
-    </div>
-
-    <!-- 库列表 -->
-    <div
-      v-for="lib in umdLibraries"
-      :key="lib.name"
-      class="bg-white dark:bg-gray-800 rounded-xl shadow-sm transition-all duration-300 hover:shadow-md overflow-hidden"
-    >
-      <!-- 库标题区域 -->
-      <div class="flex flex-col md:flex-row md:items-center justify-between p-6 gap-4 border-b border-gray-100 dark:border-gray-700">
-        <div class="flex items-center gap-3 flex-1 min-w-0">
-          <!-- 库图标 -->
-          <div class="w-10 h-10 bg-blue-100 dark:bg-blue-900/30 rounded-lg flex items-center justify-center flex-shrink-0">
-            <i class="fas fa-cube text-blue-600 dark:text-blue-400 text-lg" />
-          </div>
-          <div class="min-w-0">
-            <h2 class="text-lg font-bold text-gray-800 dark:text-white truncate">{{ lib.name }}</h2>
-            <p class="text-xs text-gray-400 font-mono mt-0.5 truncate">{{ lib.url }}</p>
-          </div>
+    <div class="split">
+      <section class="catalog" aria-labelledby="library-heading">
+        <div class="section-heading">
+          <h2 id="library-heading">组件库 <span>{{ libraries.length }}</span></h2>
+          <span v-if="!config.storageError" class="saved"><i class="fas fa-check" aria-hidden="true" />本地自动保存</span>
         </div>
-
-        <!-- 右侧操作区 -->
-        <div class="flex items-center gap-3 flex-shrink-0">
-          <!-- 已显示计数 -->
-          <span class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
-            已显示 {{ visibleCount(lib) }} / {{ getCompKeys(lib).length }} 个组件
-          </span>
-
-          <!-- 重置该库 -->
-          <button
-            class="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
-            @click="umdConfig.resetLib(lib.name)"
-          >
-            重置
+        <AdminSearch v-model="keyword" placeholder="搜索组件或组件库" />
+        <div class="batch admin-toolbar">
+          <span role="status">{{ keyword.trim() ? '匹配 ' : '共 ' }}{{ matchedCount }} 个组件</span>
+          <button class="admin-link" :disabled="checkedCount === matchedCount" @click="setMatches(true)">
+            {{ keyword.trim() ? '显示匹配项' : '全部显示' }}
           </button>
-
-          <!-- 库整体开关 -->
-          <div class="flex items-center gap-2">
-            <span class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">
-              {{ umdConfig.isLibVisible(lib.name) ? '显示' : '隐藏' }}
-            </span>
-            <div
-              class="relative w-11 h-6 rounded-full transition-colors cursor-pointer flex-shrink-0"
-              :class="umdConfig.isLibVisible(lib.name) ? 'bg-primary' : 'bg-gray-300 dark:bg-gray-600'"
-              @click="umdConfig.toggleLib(lib.name)"
-            >
-              <div
-                class="absolute top-1 left-1 w-4 h-4 bg-white rounded-full shadow transition-transform"
-                :class="umdConfig.isLibVisible(lib.name) ? 'translate-x-5' : 'translate-x-0'"
-              />
-            </div>
-          </div>
-
-          <!-- 展开 / 收起 -->
-          <button
-            class="flex items-center gap-1.5 text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-colors px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
-            @click="expandedLibs[lib.name] = !expandedLibs[lib.name]"
-          >
-            <i
-              class="fas text-xs transition-transform duration-200"
-              :class="expandedLibs[lib.name] ? 'fa-chevron-up' : 'fa-chevron-down'"
-            />
-            {{ expandedLibs[lib.name] ? '收起' : '展开组件' }}
+          <button class="admin-link" :disabled="!checkedCount" @click="setMatches(false)">
+            {{ keyword.trim() ? '隐藏匹配项' : '全部隐藏' }}
           </button>
         </div>
-      </div>
-
-      <!-- 组件列表（展开时显示） -->
-      <Transition
-        enter-active-class="transition-all duration-200 ease-out"
-        enter-from-class="opacity-0 -translate-y-1"
-        enter-to-class="opacity-100 translate-y-0"
-        leave-active-class="transition-all duration-150 ease-in"
-        leave-from-class="opacity-100 translate-y-0"
-        leave-to-class="opacity-0 -translate-y-1"
-      >
-        <div v-if="expandedLibs[lib.name]" class="p-6 pt-4 space-y-4">
-          <!-- 批量操作 -->
-          <div
-            class="flex items-center justify-between"
-            :class="{ 'opacity-50 pointer-events-none': !umdConfig.isLibVisible(lib.name) }"
-          >
-            <span class="text-sm font-medium text-gray-600 dark:text-gray-400">组件列表</span>
-            <div class="flex items-center gap-3">
-              <button
-                class="text-xs text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 transition-colors"
-                @click="toggleAllComponents(lib, true)"
-              >
-                全部显示
+        <ul v-if="matches.length" class="tree" aria-label="组件库列表">
+          <li v-for="{ library, items } in matches" :key="library.row.key">
+            <div class="branch">
+              <button class="disclosure" :aria-expanded="!collapsed.has(library.row.key)"
+                @click="toggleGroup(library.row.key)">
+                <i class="fas fa-angle-right" aria-hidden="true" />
+                <strong>{{ library.row.name }}</strong>
               </button>
-              <span class="text-gray-300 dark:text-gray-600">|</span>
-              <button
-                class="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition-colors"
-                @click="toggleAllComponents(lib, false)"
-              >
-                全部隐藏
+              <button v-if="config.config[library.key]" class="admin-icon" :aria-label="'重置 ' + library.row.name"
+                title="重置此库" @click="config.resetLib(library.key)">
+                <i class="fas fa-arrow-rotate-left" aria-hidden="true" />
               </button>
+              <button class="switch" role="switch" :aria-checked="config.isLibVisible(library.key)"
+                :aria-label="'显示组件库 ' + library.row.name" :disabled="!library.components.length"
+                @click="config.toggleLib(library.key)"><span /></button>
             </div>
-          </div>
-
-          <!-- 组件网格 -->
-          <div
-            class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3"
-            :class="{ 'opacity-50 pointer-events-none': !umdConfig.isLibVisible(lib.name) }"
-          >
-            <label
-              v-for="compName in getCompKeys(lib)"
-              :key="compName"
-              class="group flex items-start gap-3 border border-gray-200 dark:border-gray-700 rounded-xl p-3.5 cursor-pointer transition-all hover:shadow-md"
-              :class="
-                umdConfig.isComponentVisible(lib.name, compName)
-                  ? 'bg-white dark:bg-gray-800 hover:border-blue-300 dark:hover:border-blue-700'
-                  : 'bg-gray-50 dark:bg-gray-700/30 opacity-60 hover:border-gray-300 dark:hover:border-gray-600'
-              "
-            >
-              <!-- 复选框 -->
-              <input
-                type="checkbox"
-                class="mt-0.5 w-4 h-4 rounded border-gray-300 text-primary focus:ring-primary focus:ring-offset-0 cursor-pointer flex-shrink-0"
-                :checked="umdConfig.isComponentVisible(lib.name, compName)"
-                :disabled="!umdConfig.isLibVisible(lib.name)"
-                @change="umdConfig.toggleComponent(lib.name, compName)"
-              />
-
-              <!-- 组件信息 -->
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-1.5 mb-0.5">
-                  <i
-                    class="fas text-xs text-gray-400 group-hover:text-blue-500 transition-colors"
-                    :class="getCompIcon(lib, compName)"
-                  />
-                  <span class="text-sm font-medium text-gray-800 dark:text-white truncate">
-                    {{ getCompDisplayName(lib, compName) }}
-                  </span>
-                </div>
-                <p class="text-xs text-blue-600 dark:text-blue-400 font-mono truncate">
-                  {{ compName }}
-                </p>
-                <p
-                  v-if="getCompDescription(lib, compName)"
-                  class="text-xs text-gray-500 dark:text-gray-400 mt-1 line-clamp-2"
-                >
-                  {{ getCompDescription(lib, compName) }}
-                </p>
-              </div>
-            </label>
-          </div>
-        </div>
-      </Transition>
-    </div>
-
-    <!-- 说明卡片 -->
-    <div class="bg-blue-50 dark:bg-blue-900/10 rounded-xl p-6 border border-blue-100 dark:border-blue-900/30">
-      <h3 class="font-bold text-blue-800 dark:text-blue-300 mb-4 flex items-center gap-2">
-        <i class="fas fa-info-circle" /> 关于组件菜单配置
-      </h3>
-      <div class="space-y-3 text-sm text-blue-900/80 dark:text-blue-200/80">
-        <p>在此页面可以控制左侧菜单中 UMD 组件的显示与隐藏，配置将自动保存到本地。</p>
-        <ul class="list-disc pl-5 space-y-1.5">
-          <li><strong>库开关：</strong>关闭后，该库下所有组件菜单项将整体隐藏。</li>
-          <li><strong>组件开关：</strong>可单独控制每个组件菜单项的可见性。</li>
-          <li><strong>重置：</strong>恢复为默认状态（全部显示）。</li>
+            <ul v-if="!collapsed.has(library.row.key) && items.length" class="leaves">
+              <li v-for="item in items" :key="item.name">
+                <label>
+                  <input type="checkbox" :aria-label="'显示 ' + item.name"
+                    :checked="config.isComponentVisible(library.key, item.name)"
+                    @change="setVisible(library, [item.name], !config.isComponentVisible(library.key, item.name))" />
+                  <span>{{ item.title }}<small v-if="item.name !== item.title">{{ item.name }}</small></span>
+                </label>
+              </li>
+            </ul>
+            <p v-else-if="!items.length" class="muted">没有可配置的组件</p>
+          </li>
         </ul>
-        <p class="text-xs opacity-70 mt-2">
-          * 配置仅影响菜单展示，不影响组件的实际注册和加载。刷新页面后配置仍然保留。
-        </p>
+        <div v-else class="admin-empty">
+          <template v-if="keyword.trim()">
+            <p>没有匹配的组件。</p>
+            <button class="admin-link" @click="keyword = ''">清空搜索</button>
+          </template>
+          <template v-else>{{ versionsLoading ? '正在读取组件库…' : '暂无可配置的组件库。' }}</template>
+        </div>
+      </section>
+
+      <div class="output">
+        <section aria-labelledby="preview-heading">
+          <div class="section-heading">
+            <h2 id="preview-heading">菜单预览</h2>
+            <span role="status" class="count">本地显示 <strong>{{ visible }}</strong> / {{ total }}</span>
+          </div>
+          <article v-for="{ library, items } in local" :key="library.row.key" class="group">
+            <div class="module-name">
+              <i class="fas fa-cube" aria-hidden="true" />
+              <h3>{{ library.row.name }}</h3>
+              <small v-if="library.row.version">{{ versionText(library.row.version) }}</small>
+              <span class="state" :class="library.row.status">{{ statusLabels[library.row.status] }}</span>
+            </div>
+            <p v-if="library.reason" class="reason">{{ library.reason }}</p>
+            <ul v-if="items.length" class="preview-list">
+              <li v-for="item in items" :key="item.name" class="entry">
+                <div>
+                  <strong>{{ item.route?.title || item.title }}</strong>
+                  <small v-if="item.route">{{ item.route.path }}</small>
+                  <small v-else-if="item.demo">示例页 {{ item.demo }}</small>
+                  <small v-else>{{ library.reason ? '未生成自动路由' : '当前导航中没有此组件的入口' }}</small>
+                </div>
+                <RouterLink v-if="item.route || item.demo" :to="item.route?.path || item.demo!" class="admin-link">
+                  {{ item.route ? '打开菜单' : '打开示例' }}<i class="fas fa-arrow-right" aria-hidden="true" />
+                </RouterLink>
+                <button v-else-if="library.row.url && (library.row.status === 'loaded' || library.row.status === 'pending')"
+                  class="admin-link" @click="openPreview(library.row.url, item.name)">
+                  预览组件<i class="fas fa-eye" aria-hidden="true" />
+                </button>
+              </li>
+            </ul>
+            <div v-else-if="library.components.length" class="empty-group">
+              <span>此库的组件均已隐藏。</span>
+              <button class="admin-link" @click="config.resetLib(library.key)">恢复显示</button>
+            </div>
+          </article>
+          <p v-if="!libraries.length" class="admin-empty">{{ versionsLoading ? '正在读取菜单…' : '暂无可预览的组件。' }}</p>
+        </section>
+
+        <section class="server" aria-labelledby="server-heading">
+          <div class="section-heading">
+            <h2 id="server-heading">服务器菜单 <span>{{ serverMenus.length }}</span></h2>
+            <RouterLink v-if="canManage && router.hasRoute('menu-config')" class="admin-link" to="/system/menu-config">
+              管理菜单<i class="fas fa-arrow-right" aria-hidden="true" />
+            </RouterLink>
+          </div>
+          <ul v-if="serverMenus.length">
+            <li v-for="entry in serverMenus" :key="entry.item.path" class="entry">
+              <div>
+                <strong>{{ entry.item.title }}</strong>
+                <small>{{ entry.module }} · {{ entry.component }} · {{ entry.status }}</small>
+                <small class="route-path" :title="entry.item.path">{{ entry.item.path }}</small>
+              </div>
+              <RouterLink class="admin-link" :to="entry.item.path" :title="entry.item.path">
+                打开菜单<i class="fas fa-arrow-right" aria-hidden="true" />
+              </RouterLink>
+            </li>
+          </ul>
+          <p v-else class="muted">当前{{ scope ? '组件库' : '账号' }}没有可见的 UMD 业务菜单。</p>
+        </section>
       </div>
     </div>
+    <UmdImportDialog v-if="preview" v-model="previewOpen" :source-url="preview.url"
+      :component-name="preview.component" :versions="versions" :can-manage="false" :on-imported="loadVersions" />
   </div>
 </template>
+
+<style scoped src="./menu.css"></style>

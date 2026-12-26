@@ -280,8 +280,17 @@ export const useMenuStore = defineStore('global-menu', () => {
 
   function setMenuFromRoutes(routes: RouteRecordRaw[]) {
     allMenuItems.value = transformRouteToMenu(routes);
-    if (!mixActiveRootKey.value && menuList.value.length > 0) {
-      mixActiveRootKey.value = menuList.value[0].key;
+    if (!menuList.value.some(item => item.key === mixActiveRootKey.value)) {
+      mixActiveRootKey.value = menuList.value[0]?.key ?? '';
+    }
+    // 更新标题和图标，不能替换保活标签的实例标识或移除未保存的页面。
+    for (const tab of tabsList.value) {
+      if (!tab.kvid) continue;
+      const page = pagesByPath.value.get(tab.path);
+      if (page && page.kvid === tab.kvid) {
+        tab.title = page.title;
+        tab.icon = page.icon;
+      }
     }
     if (selectedKey.value) {
       setSelectedKey(selectedKey.value);

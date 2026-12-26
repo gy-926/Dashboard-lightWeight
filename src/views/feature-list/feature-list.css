@@ -1,0 +1,95 @@
+.feature-page { container-type: inline-size; }
+.feature-filters { margin-bottom: 16px; }
+.feature-filters .keyword { width: clamp(250px, 26cqw, 390px); }
+.feature-filters select { min-width: 110px; }
+.feature-filters .admin-link { padding-inline: 5px; }
+.result-count { margin-left: auto; color: var(--hub-muted); font-size: 13px; white-space: nowrap; }
+.admin-notice { justify-content: space-between; margin-bottom: 14px; }
+.feature-table-wrap {
+  border: 1px solid var(--hub-border);
+  border-radius: 11px;
+  overflow: hidden;
+}
+.feature-table {
+  width: 100%;
+  table-layout: fixed;
+  text-align: left;
+  border-collapse: collapse;
+}
+.type-col { width: 10%; }
+.source-col { width: 16%; }
+.status-col { width: 12%; }
+.access-col { width: 15%; }
+.action-col { width: 205px; }
+th, td { vertical-align: middle; padding: 12px; font-weight: 450; }
+th:first-child { padding-left: 18px; }
+th:last-child, td:last-child { padding-right: 18px; }
+thead { background: var(--hub-frame); color: var(--hub-muted); font-size: 13px; }
+thead th { font-weight: 550; }
+.align-right, .operations { text-align: right; }
+.feature-row { border-top: 1px solid var(--hub-border); }
+.feature-row:hover { background: var(--hub-frame); }
+.feature-title { display: flex; gap: 12px; align-items: center; }
+.feature-title > div { min-width: 0; }
+.feature-title i { width: 18px; text-align: center; color: var(--hub-accent); flex-shrink: 0; }
+.title-link, small { display: block; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.title-link { text-align: left; max-width: 100%; font-weight: 600; }
+.title-link:enabled:hover { color: var(--hub-accent); }
+small { margin-top: 3px; font-size: 12px; color: var(--hub-muted); font-weight: 400; }
+.state button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  min-height: 36px;
+  color: var(--hub-muted);
+}
+.state button:enabled:hover { text-decoration: underline; text-underline-offset: 4px; }
+.state .enabled { color: var(--admin-success); }
+.status-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.operations { white-space: nowrap; }
+.operations button + button { margin-left: 16px; }
+@container (max-width: 980px) {
+  .feature-filters .keyword { flex: 1 1 260px; }
+  .feature-filters select { min-width: 100px; padding-left: 9px; }
+  th, td { padding-inline: 8px; }
+  .action-col { width: 186px; }
+  .operations button + button { margin-left: 12px; }
+}
+@container (max-width: 840px) {
+  .feature-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .feature-filters .keyword { grid-column: 1 / -1; width: 100%; }
+  .feature-filters select { min-width: 0; width: 100%; }
+  .feature-filters .admin-link { grid-column: 1 / 3; justify-self: start; padding: 0; }
+  .result-count { grid-column: 3 / -1; }
+  .feature-table, tbody { display: block; }
+  colgroup { display: none; }
+  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .feature-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 9px 14px;
+    padding: 12px 16px;
+  }
+  .feature-row:first-child { border-top: 0; }
+  .feature-row :is(th, td) { min-width: 0; padding: 0; }
+  .feature-row th { grid-column: 1 / 3; }
+  .feature-row .state { grid-column: 3; grid-row: 1; text-align: right; }
+  .type, .source, .access { font-size: 13px; color: var(--hub-muted); }
+  .source small, .access small { display: inline; margin-left: 6px; }
+  .source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .operations { grid-column: 1 / -1; text-align: left; }
+  .operations button + button { margin-left: 24px; }
+}
+@container (max-width: 510px) {
+  .feature-filters { grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+  .feature-filters .admin-link, .result-count { grid-column: auto; }
+  .feature-row { padding: 10px 14px 6px; gap: 6px 10px; }
+  .feature-title { gap: 8px; }
+  .feature-title i { display: none; }
+  .feature-row .access { grid-column: 1 / -1; }
+  .feature-row .source { grid-column: 2 / -1; }
+  .access::before { content: "普通用户  "; }
+  .operations button { min-height: 42px; }
+}

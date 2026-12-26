@@ -232,6 +232,9 @@ export function generateRoutes(menuTree: MenuItem[]): ElegantRoute[] {
 
     if (item.Children && item.Children.length > 0) {
       route.children = generateChildRoutes(item.Children, route.path, route.name || item.Kvid);
+    } else if (item.FunctionKvid && item.Type !== 'System') {
+      // 直接关联在工作台根目录的功能也需要页面出口，沿用 /<Kvid> 地址。
+      route.children = generateChildRoutes([item], '', 'direct');
     }
 
     return route;

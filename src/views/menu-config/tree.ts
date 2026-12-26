@@ -1,211 +1,142 @@
 import { computed } from 'vue';
 import { getMenuConfig } from '@/api/dashboard-admin';
-import type {
-  MenuRootRow,
-  MenuRow,
-  FunctionRow,
-  TreeNodeData,
-  FlatTreeItem,
-  FnItem,
-} from './types';
+import type { MenuRow, TreeNodeData, FlatTreeItem, FnItem } from './types';
 import type { MenuConfigState } from './state';
 import {
-  clampMinZero,
-  normalizeScopeLabel,
-  paramsArrayToObject,
-  normalizeParametersToParams,
-  getFunctionDisplayName,
-  getNodeRootKvid,
-  buildTreeData,
-  findNodeById,
+  clampMinZero, normalizeScopeLabel, normalizeParametersToParams, getFunctionDisplayName,
+  getNodeRootKvid, buildTreeData, findNodeById, removeNodeById,
 } from './model';
 
 export function useMenuTree(state: MenuConfigState) {
   const {
-    menuRoots,
-    menuRows,
-    functionRows,
-    treeData,
-    openIds,
-    searchQuery,
-    selectedId,
-    selectedNode,
-    loading,
-    form,
-    params,
-    showParamForm,
-    newParam,
-    functions,
-    page,
-    templateFunctionKvid,
-    templateFunctionName,
-    functionMap,
+    menuRoots, menuRows, functionRows, treeData, openIds, searchQuery, selectedId, selectedNode,
+    loading, loadError, form, params, functions, page, templateFunctionKvid, functionMap, markSaved,
   } = state;
-  function flattenTree(nodes: TreeNodeData[], depth = 0, q = ''): FlatTreeItem[] {
-    const result: FlatTreeItem[] = [];
-    for (const node of nodes) {
-      const matchesSelf = !q || node.label.includes(q);
-      const children = node.children ?? [];
-      const flatChildren = flattenTree(children, depth + 1, q);
-      const hasMatchingDescendants = flatChildren.length > 0;
-      if (!matchesSelf && !hasMatchingDescendants) continue;
-      const isOpen = openIds.value.has(node.id);
-      result.push({ node, depth, hasChildren: children.length > 0, open: isOpen });
-      if (isOpen || q) result.push(...flatChildren);
-    }
-    return result;
-  }
 
-  const flatTree = computed(() => flattenTree(treeData.value, 0, searchQuery.value));
+  // 页面由右侧关联功能维护。搜索时把匹配页面显示在所属目录下面，可直接定位相应行。
+  const flatTree = computed(() => {
+    const q = searchQuery.value.toLowerCase().trim();
+    const hits = new Map<string, MenuRow[]>();
+    if (q) {
+      for (const row of menuRows.value) {
+        if (row.type !== 'Page') continue;
+        const fn = functionMap.value.get(row.function_kvid || '');
+        if (![row.display_name, row.title, row.internal_code, fn?.title, fn?.source_component]
+          .some(field => field?.toLowerCase().includes(q))) continue;
+        const key = row.parent_kvid || row.menu_root_kvid;
+        if (!hits.has(key)) hits.set(key, []);
+        hits.get(key)!.push(row);
+      }
+    }
+    function flatten(nodes: TreeNodeData[], depth: number): FlatTreeItem[] {
+      const result: FlatTreeItem[] = [];
+      for (const node of nodes) {
+        const children = node.children || [];
+        const open = !!q || openIds.value.has(node.id);
+        const nested = open ? flatten(children, depth + 1) : [];
+        const matchedPages = hits.get(node.id) || [];
+        const matched = node.label.toLowerCase().includes(q) || node.raw?.internal_code?.toLowerCase().includes(q);
+        if (!matched && !nested.length && !matchedPages.length) continue;
+        result.push({ node, depth, open, hasChildren: children.length > 0, matchedPages }, ...nested);
+      }
+      return result;
+    }
+    return flatten(treeData.value, 0);
+  });
+
+  const trail = computed(() => {
+    const labels: string[] = [];
+    let parentId = selectedNode.value?.parentId;
+    while (parentId) {
+      const parent = findNodeById(treeData.value, parentId);
+      if (!parent) break;
+      labels.unshift(parent.label);
+      parentId = parent.parentId;
+    }
+    return labels;
+  });
 
   function toggleNode(id: string) {
-    const next = new Set(openIds.value);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    openIds.value = next;
+    if (openIds.value.has(id)) openIds.value.delete(id);
+    else openIds.value.add(id);
   }
 
-  function buildRelatedFunctions(node: TreeNodeData | null): FnItem[] {
-    if (!node || node.type !== 'folder') return [];
+  function buildRelatedFunctions(node: TreeNodeData): FnItem[] {
+    if (node.type !== 'folder') return [];
     const rootKvid = getNodeRootKvid(node);
     const parentKvid = node.__entityKind === 'root' ? null : node.id;
     return menuRows.value
-      .filter(
-        menu =>
-          menu.menu_root_kvid === rootKvid &&
-          menu.parent_kvid === parentKvid &&
-          menu.type === 'Page'
-      )
+      .filter(menu => menu.menu_root_kvid === rootKvid && menu.parent_kvid === parentKvid && menu.type === 'Page')
       .sort((a, b) => Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0))
       .map(menu => {
-        const func = functionMap.value.get(String(menu.function_kvid ?? ''));
-        const displayName = String(
-          menu.display_name ?? menu.title ?? getFunctionDisplayName(func) ?? ''
-        );
+        const func = functionMap.value.get(menu.function_kvid || '');
         return {
-          Kvid: menu.kvid,
-          DisplayName: displayName,
-          SortId: Number(menu.sort_order ?? 0),
-          Icon: String(menu.icon ?? func?.icon ?? ''),
+          Kvid: menu.kvid, DisplayName: menu.display_name ?? menu.title ?? getFunctionDisplayName(func),
+          SortId: Number(menu.sort_order ?? 0), Icon: menu.icon ?? func?.icon ?? '',
           Parameters: normalizeParametersToParams(menu.parameters ?? func?.parameters),
-          Remark: String(menu.remark ?? func?.remark ?? ''),
-          Handler: String(func?.handler ?? ''),
-          FunctionKvid: menu.function_kvid ?? undefined,
-          FunctionName: getFunctionDisplayName(func),
+          Remark: menu.remark ?? func?.remark ?? '', Handler: func?.handler ?? '',
+          FunctionKvid: menu.function_kvid ?? undefined, FunctionName: getFunctionDisplayName(func),
           __raw: { ...menu },
-          __editing: '',
-          __snapshot: {
-            DisplayName: displayName,
-            SortId: Number(menu.sort_order ?? 0),
-            Icon: String(menu.icon ?? func?.icon ?? ''),
-            Remark: String(menu.remark ?? ''),
-            ParametersText: JSON.stringify(
-              paramsArrayToObject(normalizeParametersToParams(menu.parameters))
-            ),
-          },
         };
       });
   }
 
-  function applySelectedToForm(node: TreeNodeData | null) {
-    if (!node) {
-      form.value = {
-        displayName: '',
-        internalCode: '',
-        scope: '内部人员',
-        type: '目录',
-        sortOrder: 0,
-        iconPath: '',
-        template: '',
-        notes: '',
-      };
-      params.value = [];
-      templateFunctionKvid.value = '';
-      templateFunctionName.value = '';
-      return;
-    }
-
-    const raw = (node.raw ?? {}) as any;
-    form.value.displayName = String(raw.display_name ?? raw.title ?? node.label ?? '');
-    form.value.internalCode = String(raw.internal_code ?? '');
-    form.value.scope = normalizeScopeLabel(raw.scope);
-    form.value.type = node.type === 'folder' ? '目录' : '功能';
-    form.value.sortOrder = clampMinZero(raw.sort_order ?? 0);
-    form.value.iconPath = String(raw.icon ?? '');
-    form.value.notes = String(raw.remark ?? '');
-    params.value = normalizeParametersToParams(raw.parameters);
-
-    const func = functionMap.value.get(String(raw.function_kvid ?? ''));
-    templateFunctionKvid.value = String(raw.function_kvid ?? '');
-    templateFunctionName.value = getFunctionDisplayName(func);
-    form.value.template = templateFunctionName.value;
-
-    showParamForm.value = false;
-    newParam.value = { name: '', value: '' };
+  function selectNode(node: TreeNodeData | null) {
+    selectedId.value = node?.id ?? '';
+    selectedNode.value = node;
+    const raw = node?.raw;
+    templateFunctionKvid.value = (raw && 'function_kvid' in raw && raw.function_kvid) || '';
+    form.value = {
+      displayName: raw?.display_name ?? raw?.title ?? node?.label ?? '',
+      internalCode: raw?.internal_code ?? '', scope: normalizeScopeLabel(raw?.scope),
+      type: raw && 'type' in raw && raw.type === 'Link' ? '链接'
+        : raw && 'type' in raw && raw.type === 'System' ? '系统'
+        : node?.type === 'page' ? '页面' : '目录',
+      sortOrder: clampMinZero(raw?.sort_order), iconPath: raw?.icon ?? '', notes: raw?.remark ?? '',
+      template: getFunctionDisplayName(functionMap.value.get(templateFunctionKvid.value)),
+    };
+    params.value = normalizeParametersToParams(raw?.parameters);
+    functions.value = node ? buildRelatedFunctions(node) : [];
+    page.value = 1;
+    markSaved();
   }
 
   function refreshSelectedNode(preferredId = selectedId.value) {
+    const initial = !treeData.value.length;
     treeData.value = buildTreeData(menuRoots.value, menuRows.value);
-    if (openIds.value.size === 0) {
-      const initialOpenIds = new Set<string>();
-      treeData.value.forEach(root => {
-        initialOpenIds.add(root.id);
-        (root.children ?? []).forEach(
-          child => child.type === 'folder' && initialOpenIds.add(child.id)
-        );
-      });
-      openIds.value = initialOpenIds;
+    if (initial) {
+      for (const root of treeData.value) {
+        openIds.value.add(root.id);
+        root.children?.forEach(child => openIds.value.add(child.id));
+      }
     }
+    selectNode(findNodeById(treeData.value, preferredId) || treeData.value[0] || null);
+  }
 
-    const nextSelected = preferredId
-      ? findNodeById(treeData.value, preferredId)
-      : (treeData.value[0] ?? null);
-    if (nextSelected) {
-      selectedId.value = nextSelected.id;
-      selectedNode.value = nextSelected;
-      applySelectedToForm(nextSelected);
-      functions.value = buildRelatedFunctions(nextSelected);
-      page.value = 1;
-    } else {
-      selectedId.value = '';
-      selectedNode.value = null;
-      applySelectedToForm(null);
-      functions.value = [];
-    }
+  function discardDraft() {
+    const node = selectedNode.value;
+    if (node?.__isNew) {
+      removeNodeById(treeData.value, node.id);
+      openIds.value.delete(node.id);
+      selectNode(findNodeById(treeData.value, node.parentId || '') ?? treeData.value[0] ?? null);
+    } else selectNode(node);
   }
 
   async function loadTree() {
+    if (loading.value) return;
     loading.value = true;
+    loadError.value = '';
     try {
       const data = await getMenuConfig();
-      menuRoots.value = data.roots as MenuRootRow[];
-      menuRows.value = data.menus as MenuRow[];
-      functionRows.value = data.functions as FunctionRow[];
-
+      menuRoots.value = data.roots;
+      menuRows.value = data.menus;
+      functionRows.value = data.functions;
       refreshSelectedNode();
-    } catch (e) {
-      console.error('[MenuConfig] loadTree failed', e);
+    } catch (error) {
+      loadError.value = error instanceof Error ? error.message : '无法获取菜单，请稍后重试。';
     } finally {
       loading.value = false;
     }
   }
-
-  function selectNode(node: TreeNodeData) {
-    selectedId.value = node.id;
-    selectedNode.value = node;
-    applySelectedToForm(node);
-    functions.value = buildRelatedFunctions(node);
-    page.value = 1;
-  }
-
-  return {
-    flattenTree,
-    flatTree,
-    toggleNode,
-    buildRelatedFunctions,
-    applySelectedToForm,
-    refreshSelectedNode,
-    loadTree,
-    selectNode,
-  };
+  return { flatTree, trail, toggleNode, buildRelatedFunctions, refreshSelectedNode, loadTree, selectNode, discardDraft };
 }

@@ -20,7 +20,11 @@ const sandboxDocument = `<!doctype html><html lang="zh-CN"><head>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <style>
+:root{--color-primary:#002fa7;--ui-primary-color:var(--color-primary);
+--color-primary-hover:color-mix(in srgb,var(--color-primary) 84%,black);
+--color-primary-bg:color-mix(in srgb,var(--color-primary) 10%,transparent)}
 *{box-sizing:border-box}body{margin:0;color:#171923;font:14px/1.5 system-ui,sans-serif}
+:where(button[class*="rounded-"]){border:0 solid;background:transparent}
 button,input,select{font:inherit}button{cursor:pointer}html.dark{color-scheme:dark}html.dark body{color:#f8f7f2}
 </style></head><body><div class="kivii-demo-lib-wrapper"><div id="preview"></div></div>
 <script nonce="${nonce}">${runtime}</script></body></html>`;
@@ -64,7 +68,7 @@ export function useUmdAnalysis(open: Ref<boolean>, props: WizardProps) {
   let port: MessagePort | undefined;
   let controller: AbortController | undefined;
   let payload: {
-    code: string; vue: string; name: string; echarts?: string;
+    code: string; vue: string; name: string; echarts?: string; icons?: string; primary: string;
     sample?: { labels: Map<string, string>; slots: string; styles: string };
   } | undefined;
   let timer: number | undefined;
@@ -205,11 +209,15 @@ export function useUmdAnalysis(open: Ref<boolean>, props: WizardProps) {
       if (/^\s*</.test(code)) throw new Error('地址返回了网页，请改用 UMD 文件的直链。');
       file.value = raw;
       externals.value = externalNames(code);
-      // Keep the charting library out of the network path for Vue-only files.
-      const charts = /\becharts\b/i.test(code) ? await import('echarts/dist/echarts.min.js?raw') : undefined;
+      const [charts, icons] = await Promise.all([
+        /\becharts\b/i.test(code) ? import('echarts/dist/echarts.min.js?raw') : undefined,
+        /\b(?:fas|fa-solid)\b/.test(code) ? import('./sandbox-icons') : undefined,
+      ]);
       if (id !== generation) return;
       payload = {
         code, vue: vue.default, echarts: charts?.default, name: raw.name.replace(/(\.umd)?\.js$/i, ''),
+        icons: icons?.default,
+        primary: getComputedStyle(document.documentElement).getPropertyValue('--color-primary').trim(),
         sample: example.value ? { labels: demoLabels, slots: labelSlots, styles: sampleStyles } : undefined,
       };
       frameVisible.value = true;

@@ -166,3 +166,19 @@ export function removeNodeById(nodes: TreeNodeData[], id: string): boolean {
   }
   return nodes.some(node => removeNodeById(node.children ?? [], id));
 }
+
+export function validateParameters(params: Param[]) {
+  const names = new Set<string>();
+  for (const param of params) {
+    const name = param.name.trim();
+    if (!name) return '请填写参数名，或移除空白行。';
+    if (names.has(name)) return '参数名“' + name + '”重复，请修改后再保存。';
+    names.add(name);
+  }
+  return '';
+}
+
+export function menuIcon(value?: string | null, folder = false) {
+  return value?.split(/\s+/).find(token => /^fa-[a-z0-9-]+$/.test(token) &&
+    !['fa-solid', 'fa-regular', 'fa-brands'].includes(token)) || (folder ? 'fa-folder' : 'fa-file-lines');
+}

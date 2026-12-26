@@ -85,6 +85,12 @@
     void router.push(path);
   }
 
+  function configureMenu(module: ModuleRow) {
+    const library = module.moduleKey || module.runtime?.name || module.name;
+    closeDetails();
+    void router.push({ name: 'umd-menu-config', query: { library } });
+  }
+
   function preview(module: ModuleRow, component: string) {
     const path = demoPath(module, component);
     if (path) navigate(path);
@@ -252,6 +258,9 @@
               {{ item.title }} <i class="fas fa-angle-right" aria-hidden="true" />
             </button>
             <p v-if="!menus.length">当前可见菜单中没有关联入口。</p>
+            <button class="menu-link link" @click="configureMenu(selected)">
+              UMD 菜单配置 <i class="fas fa-arrow-right" aria-hidden="true" />
+            </button>
           </section>
         </div>
       </div>

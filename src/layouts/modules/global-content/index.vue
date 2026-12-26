@@ -68,7 +68,9 @@
   });
 
   const currentViewKey = computed(() => {
-    if (route.name === 'umd-showcase' || route.name === 'runtime-lab') return route.path;
+    if (route.name === 'umd-showcase' || route.name === 'runtime-lab' || route.name === 'umd-menu-config') {
+      return route.path;
+    }
     if (currentViewRecord.value?.meta?.passthrough) {
       return String(currentViewRecord.value.name || currentViewRecord.value.path || route.fullPath);
     }

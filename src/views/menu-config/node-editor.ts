@@ -1,100 +1,74 @@
 import { deleteMenu, deleteMenuRoot, saveMenu, saveMenuRoot } from '@/api/dashboard-admin';
-import { clearDynamicRoutesCache } from '@/router/routes';
-import type { MenuRootRow, MenuRow, TreeNodeData } from './types';
+import type { MenuRow, TreeNodeData } from './types';
 import type { MenuConfigState } from './state';
-import {
-  clampMinZero,
-  scopeLabelToCode,
-  paramsArrayToObject,
-  getNodeRootKvid,
-  removeNodeById,
-} from './model';
+import { clampMinZero, scopeLabelToCode, paramsArrayToObject, getNodeRootKvid, validateParameters } from './model';
 import type { useMenuTree } from './tree';
 import type { useMenuDialog } from './dialog';
 
 export function useMenuNodeEditor(
   state: MenuConfigState,
-  actions: Pick<ReturnType<typeof useMenuTree>, 'applySelectedToForm' | 'loadTree' | 'selectNode'> &
-    Pick<ReturnType<typeof useMenuDialog>, 'showAlert' | 'showConfirm'>
+  actions: Pick<ReturnType<typeof useMenuTree>, 'selectNode' | 'refreshSelectedNode' | 'discardDraft'> &
+    Pick<ReturnType<typeof useMenuDialog>, 'showAlert' | 'showConfirm'> &
+    { syncNavigation(message: string): Promise<void> }
 ) {
-  const {
-    menuRoots,
-    menuRows,
-    treeData,
-    openIds,
-    selectedId,
-    selectedNode,
-    saving,
-    form,
-    params,
-    functions,
-    templateFunctionKvid,
-  } = state;
-  const { applySelectedToForm, loadTree, selectNode, showAlert, showConfirm } = actions;
+  const { menuRoots, menuRows, treeData, openIds, selectedNode, saving, form, params, templateFunctionKvid } = state;
+  const { selectNode, showAlert, showConfirm, syncNavigation, refreshSelectedNode } = actions;
+
+  function hasChildren(node: TreeNodeData) {
+    return !!node.children?.length || menuRows.value.some(menu =>
+      node.__entityKind === 'root' ? menu.menu_root_kvid === node.id : menu.parent_kvid === node.id
+    );
+  }
+
   async function saveCurrent() {
     const node = selectedNode.value;
-    if (!node) return;
-
+    if (!node || state.busy.value) return;
+    if (state.inlineDirty.value) return showAlert('请先保存或取消正在编辑的关联功能。');
     const displayName = form.value.displayName.trim();
-    if (!displayName) {
-      await showAlert('显示名称不能为空');
-      return;
+    if (!displayName) return showAlert('显示名称不能为空');
+    const internalCode = form.value.internalCode.trim();
+    const root = node.__entityKind === 'root';
+    if (root && !internalCode) return showAlert('根目录必须填写内部编号');
+    const validation = validateParameters(params.value);
+    if (validation) return showAlert(validation);
+    const raw = node.raw as Partial<MenuRow>;
+    const folder = root || form.value.type === '目录';
+    if (!folder && hasChildren(node)) return showAlert('请先移除子目录和关联功能，再将目录改为页面。');
+    const type = folder ? 'Folder' : form.value.type === '链接' ? 'Link' : form.value.type === '系统' ? 'System' : 'Page';
+    if (type === 'Page' && !templateFunctionKvid.value) {
+      return showAlert('功能节点必须绑定模板功能');
+    }
+    if (!node.__isNew && !root && raw.type !== type) {
+      const message = type === 'Page' ? '改为页面后，该节点将移入上级目录的关联功能列表。'
+        : '更改菜单类型会替换当前节点的打开方式。';
+      if (!await showConfirm(message, '确认转换菜单类型？', '确认转换')) return;
     }
 
+    const fields = {
+      kvid: node.id, display_name: displayName, scope: scopeLabelToCode(form.value.scope),
+      sort_order: clampMinZero(form.value.sortOrder), icon: form.value.iconPath.trim() || null,
+      remark: form.value.notes.trim() || null, parameters: paramsArrayToObject(params.value),
+    };
     saving.value = true;
     try {
-      if (node.__entityKind === 'root') {
-        const payload: MenuRootRow = {
-          kvid: node.id,
-          title: displayName,
-          display_name: displayName,
-          internal_code: form.value.internalCode.trim(),
-          scope: scopeLabelToCode(form.value.scope),
-          sort_order: clampMinZero(form.value.sortOrder),
-          icon: form.value.iconPath.trim() || null,
-          remark: form.value.notes.trim() || null,
-          parameters: paramsArrayToObject(params.value),
-        };
-        if (!payload.internal_code) {
-          await showAlert('根目录必须填写内部编号');
-          return;
-        }
-        await saveMenuRoot(payload);
-        await loadTree();
-        clearDynamicRoutesCache();
-        return;
+      let preferred = node.id;
+      if (root) {
+        const saved = await saveMenuRoot({ ...fields, title: displayName, internal_code: internalCode });
+        menuRoots.value = [...menuRoots.value.filter(row => row.kvid !== node.id), saved];
+      } else {
+        const saved = await saveMenu({
+          ...fields, title: raw.title || displayName, internal_code: internalCode || null,
+          parent_kvid: node.__parentKvid ?? raw.parent_kvid ?? null, menu_root_kvid: getNodeRootKvid(node),
+          type,
+          function_kvid: folder ? null : templateFunctionKvid.value || null, is_active: raw.is_active ?? true,
+        });
+        menuRows.value = [...menuRows.value.filter(row => row.kvid !== node.id), saved];
+        if (saved.type === 'Page') preferred = saved.parent_kvid || saved.menu_root_kvid;
       }
-
-      const raw = (node.raw ?? {}) as Partial<MenuRow>;
-      const isFolder = form.value.type === '目录';
-      const payload: MenuRow = {
-        kvid: raw.kvid ?? node.id,
-        parent_kvid: node.__parentKvid ?? raw.parent_kvid ?? null,
-        menu_root_kvid: getNodeRootKvid(node),
-        title: raw.title ?? displayName,
-        display_name: displayName,
-        internal_code: form.value.internalCode.trim() || null,
-        scope: scopeLabelToCode(form.value.scope),
-        type: isFolder ? 'Folder' : 'Page',
-        icon: form.value.iconPath.trim() || null,
-        sort_order: clampMinZero(form.value.sortOrder),
-        remark: form.value.notes.trim() || null,
-        function_kvid: isFolder ? null : templateFunctionKvid.value || raw.function_kvid || null,
-        parameters: paramsArrayToObject(params.value),
-        is_active: raw.is_active ?? true,
-      };
-
-      if (!isFolder && !payload.function_kvid) {
-        await showAlert('功能节点必须绑定模板功能');
-        return;
-      }
-
-      await saveMenu(payload);
-      await loadTree();
-      clearDynamicRoutesCache();
-    } catch (e: any) {
-      console.error('[MenuConfig] saveCurrent failed', e);
-      await showAlert('保存失败：' + (e?.message || e), '保存失败');
+      refreshSelectedNode(preferred);
+      await syncNavigation('已保存“' + displayName + '”，工作台导航已同步。');
+    } catch (error) {
+      await showAlert('保存失败：' + (error instanceof Error ? error.message : String(error)), '保存失败');
     } finally {
       saving.value = false;
     }
@@ -174,44 +148,31 @@ export function useMenuNodeEditor(
   }
 
   async function deleteSelected() {
-    if (!selectedId.value || !selectedNode.value) return;
     const node = selectedNode.value;
-
-    const hasPages = menuRows.value.some(menu =>
-      node.__entityKind === 'root' ? menu.menu_root_kvid === node.id : menu.parent_kvid === node.id
-    );
-    if ((node.children ?? []).length > 0 || hasPages) {
-      await showAlert('请先删除子节点，再删除当前节点', '无法删除');
-      return;
-    }
-
-    if (!(await showConfirm(`确定要删除“${node.label}”吗？`, '确认删除'))) return;
-
+    if (!node || state.busy.value) return;
+    if (hasChildren(node)) return showAlert('请先删除子节点，再删除当前节点', '无法删除');
     if (node.__isNew) {
-      removeNodeById(treeData.value, node.id);
-      selectedId.value = '';
-      selectedNode.value = null;
-      applySelectedToForm(null);
-      functions.value = [];
+      if (await showConfirm('此目录尚未保存，放弃后将移除草稿。', '放弃新目录？', '放弃更改')) actions.discardDraft();
       return;
     }
-
+    if (!await showConfirm('“' + node.label + '”将从菜单中删除，未保存的更改也会丢失。此操作无法撤销。', '确认删除')) return;
+    saving.value = true;
     try {
       if (node.__entityKind === 'root') {
         await deleteMenuRoot(node.id);
+        menuRoots.value = menuRoots.value.filter(row => row.kvid !== node.id);
       } else {
         await deleteMenu(node.id);
+        menuRows.value = menuRows.value.filter(row => row.kvid !== node.id);
       }
-      await loadTree();
-      clearDynamicRoutesCache();
-    } catch (e: any) {
-      await showAlert('删除失败：' + (e?.message || e), '删除失败');
+      openIds.value.delete(node.id);
+      refreshSelectedNode(node.parentId || '');
+      await syncNavigation('已删除“' + node.label + '”。');
+    } catch (error) {
+      await showAlert('删除失败：' + (error instanceof Error ? error.message : String(error)), '删除失败');
+    } finally {
+      saving.value = false;
     }
   }
-
-  function refreshTree() {
-    loadTree();
-  }
-
-  return { saveCurrent, generateId, addRootFolder, addChildFolder, deleteSelected, refreshTree };
+  return { saveCurrent, generateId, addRootFolder, addChildFolder, deleteSelected, hasChildren };
 }
