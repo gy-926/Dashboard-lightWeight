@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createSSRApp, h } from 'vue';
+import { createSSRApp, h, ref } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { activateUmdVersion, listUmdVersions } from '@/api/dashboard-functions';
 import { loadUmdOnDemand } from '@/utils/remoteComponentLoader';
@@ -106,7 +106,7 @@ describe('version activation', () => {
     let versions!: ReturnType<typeof useUmdVersions>;
     await renderToString(createSSRApp({
       setup() {
-        versions = useUmdVersions();
+        versions = useUmdVersions(ref(true));
         return () => h('div');
       },
     }));

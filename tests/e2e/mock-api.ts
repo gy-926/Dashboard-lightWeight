@@ -55,6 +55,7 @@ export async function mockApi(page: Page) {
           departments: [],
           departmentFunctions: [],
         };
+      else if (path === '/api/files' && route.request().method() === 'GET') result = [];
       else if (path.endsWith('/umd-versions') || path === '/api/dashboard-functions') result = [];
       else if (route.request().method() !== 'GET') result = route.request().postDataJSON();
       await route.fulfill({ json: { status: 200, message: 'success', Results: result } });

@@ -114,6 +114,7 @@ test('workspace content keeps 20px side margins on wide and narrow screens', asy
     await page.goto('/#/' + name);
     const content = page.locator(selector).first();
     await expect(content).toBeVisible();
+    if (name === 'system/file-storage') await expect(content.getByText('还没有上传文件')).toBeVisible();
     for (const width of [1920, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await expect.poll(() => content.evaluate(element => {

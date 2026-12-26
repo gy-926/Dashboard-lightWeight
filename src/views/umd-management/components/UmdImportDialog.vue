@@ -11,9 +11,9 @@
   const dialog = ref<HTMLDialogElement>();
   const picker = ref<HTMLInputElement>();
   const dragging = ref(false);
-  const steps = ['选择来源', '检查模块', '预览组件', '完成接入'];
+  const steps = computed(() => ['选择来源', '检查模块', '预览组件', props.canManage ? '完成接入' : '完成演示']);
   const {
-    step, example, installed, remoteUrl, error, busy, file, lib, moduleKey, version, selected,
+    step, example, previewOnly, installed, remoteUrl, error, busy, file, lib, moduleKey, version, selected,
     dependencies, active, available, confirmed, current, conflict, canFinish, imported, failedPreviews,
     sandboxDocument, frameVisible, frameLoaded, previewStatus, preview, analyze, reset, finish,
   } = useUmdAnalysis(open, props);
@@ -65,7 +65,7 @@
   >
     <div v-if="open" class="shell">
       <header>
-        <h2 id="wizard-title">{{ installed ? '组件预览' : '接入 UMD 模块' }}</h2>
+        <h2 id="wizard-title">{{ installed ? '组件预览' : canManage ? '接入 UMD 模块' : '体验模块接入' }}</h2>
         <button class="close plain" aria-label="关闭分析弹窗" :disabled="busy && step === 3" @click="close">
           <i class="fa-solid fa-xmark" aria-hidden="true"></i>
         </button>
@@ -115,6 +115,7 @@
             <label>版本号<input v-model.trim="version" maxlength="64" :readonly="example" placeholder="例如 1.0.0" /></label>
           </div>
           <p v-if="example" class="hint">内置示例仅供体验，不上传文件，不写入服务器。</p>
+          <p v-else-if="!canManage" class="hint">仅在本地检查文件，不会查询或更改服务器版本。</p>
           <p v-else-if="current">接入后将替换当前启用的版本 {{ versionText(current.version) }}，并保留历史版本。</p>
           <p v-else-if="!conflict" class="hint">未发现重复版本</p>
           <h4>运行依赖</h4>
@@ -163,7 +164,7 @@
           </div>
         </section>
         <template v-if="step === 3 && !installed">
-          <p v-if="example" class="hint notice">演示模式仅在本地预览，不会写入服务器。</p>
+          <p v-if="previewOnly" class="hint notice">演示模式仅在本地预览，不会写入服务器。</p>
           <label v-else class="trust">
             <input v-model="confirmed" type="checkbox" :disabled="busy" />
             我信任此文件来源，确认上传并启用该版本。已接入组件将在工作台中运行。
@@ -174,9 +175,9 @@
 
         <div v-if="step === 4" class="result" role="status">
           <i class="fa-regular fa-circle-check" aria-hidden="true"></i>
-          <h3>{{ example ? '接入演示已完成' : '模块已接入' }}</h3>
+          <h3>{{ previewOnly ? '接入演示已完成' : '模块已接入' }}</h3>
           <p>{{ title }} · {{ versionText(version) }} · {{ imported }} 个组件</p>
-          <p>{{ example ? '本次仅演示接入流程，未上传文件，未写入服务器。' : '所选组件已加入功能列表，可前往菜单配置添加入口。' }}</p>
+          <p>{{ previewOnly ? '本次仅演示接入流程，未上传文件，未写入服务器。' : '所选组件已加入功能列表，可前往菜单配置添加入口。' }}</p>
         </div>
         <p v-if="error" role="alert" class="warning notice">{{ error }}</p>
       </main>
@@ -190,12 +191,13 @@
           <button :disabled="busy" @click="back">上一步</button>
           <button v-if="step === 2" class="primary" :disabled="!!conflict || !available.length" @click="preview(active)">下一步，预览组件</button>
           <button v-else class="primary" :disabled="!canFinish" @click="finish">
-            {{ example ? '完成演示' : busy ? '正在接入…' : '确认接入' }}
+            {{ previewOnly ? '完成演示' : busy ? '正在接入…' : '确认接入' }}
           </button>
         </template>
         <template v-else>
           <button @click="close">完成</button>
-          <button class="primary" @click="goToMenu">前往菜单配置</button>
+          <button v-if="canManage" class="primary" @click="goToMenu">前往菜单配置</button>
+          <button v-else class="primary" @click="close(); router.push('/umd-showcase')">查看运行示例</button>
         </template>
       </footer>
     </div>

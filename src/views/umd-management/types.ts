@@ -1,6 +1,7 @@
 import type { UmdVersionRecord } from '@/api/dashboard-functions';
 
 export interface WizardProps {
+  canManage: boolean;
   versions: UmdVersionRecord[];
   onImported: () => Promise<void>;
   sourceUrl?: string;

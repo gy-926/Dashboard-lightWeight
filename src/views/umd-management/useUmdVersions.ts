@@ -1,4 +1,4 @@
-import { getCurrentInstance, onMounted, ref } from 'vue';
+import { getCurrentInstance, onMounted, ref, watch, type Ref } from 'vue';
 import {
   activateUmdVersion,
   listUmdVersions,
@@ -13,7 +13,7 @@ function reason(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function useUmdVersions() {
+export function useUmdVersions(canManage: Readonly<Ref<boolean>>) {
   const versions = ref<UmdVersionRecord[]>([]);
   const versionsLoading = ref(false);
   const versionsError = ref('');
@@ -25,6 +25,14 @@ export function useUmdVersions() {
 
   async function loadVersions() {
     const generation = ++loadGeneration;
+    if (!canManage.value) {
+      versions.value = [];
+      feedback.value = undefined;
+      versionsError.value = '';
+      versionsLoading.value = false;
+      activatedUrls.clear();
+      return;
+    }
     if (!switchingVersionId.value) feedback.value = undefined;
     versionsLoading.value = true;
     versionsError.value = '';
@@ -42,7 +50,7 @@ export function useUmdVersions() {
   }
 
   async function applyVersion(item: UmdVersionRecord, activate: boolean) {
-    if (!item.file_available || item.is_current === activate || switchingVersionId.value) return;
+    if (!canManage.value || !item.file_available || item.is_current === activate || switchingVersionId.value) return;
     switchingVersionId.value = item.id;
     const context = { key: groupKey(item), id: item.id };
     feedback.value = { ...context, error: false, text: activate ? '正在启用版本…' : '正在加载组件…' };
@@ -92,6 +100,7 @@ export function useUmdVersions() {
   }
 
   onMounted(loadVersions);
+  watch(canManage, loadVersions);
   return {
     versions, versionsLoading, versionsError, switchingVersionId, loadVersions, feedback,
     switchVersion: (item: UmdVersionRecord) => applyVersion(item, true),

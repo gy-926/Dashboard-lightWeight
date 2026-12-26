@@ -1,6 +1,7 @@
 <script setup lang="ts">
   import { computed, nextTick, onDeactivated, ref, watch } from 'vue';
   import { useRouter } from 'vue-router';
+  import { useCurrentUser } from '@/api/nest-client';
   import { useMenuStore } from '@/layouts/modules/global-menu/store';
   import { remoteLibraries } from '@/utils/umd/state';
   import { formatDuration } from '@/utils/umd/showcase-trace';
@@ -16,10 +17,12 @@
 
   const router = useRouter();
   const menu = useMenuStore();
+  const user = useCurrentUser();
+  const canManage = computed(() => user.value?.role === 'super_admin');
   const {
     versions, versionsLoading, versionsError, switchingVersionId,
     loadVersions, switchVersion, loadCurrent, feedback,
-  } = useUmdVersions();
+  } = useUmdVersions(canManage);
   const isModalOpen = ref(false);
   const previewSource = ref<string>();
   const previewComponent = ref<string>();
@@ -29,10 +32,14 @@
   const filtered = computed(() => filterModules(modules.value, keyword.value, status.value));
   const stats = computed(() => [
     ['全部模块', modules.value.length],
-    ['服务器已启用', modules.value.filter(item => item.current).length],
+    canManage.value
+      ? ['服务器已启用', modules.value.filter(item => item.current).length]
+      : ['组件数', modules.value.reduce((sum, item) => sum + item.components.length, 0)],
     ['浏览器已加载', modules.value.filter(item => item.status === 'loaded').length],
     ['需处理', modules.value.filter(item => ['missing', 'error'].includes(item.status)).length],
   ]);
+  const statuses = computed(() => Object.entries(statusLabels).filter(([key]) =>
+    canManage.value || ['loaded', 'loading', 'error'].includes(key)));
   const drawer = ref<HTMLDialogElement>();
   const selectedKey = ref('');
   const selected = computed(() => modules.value.find(item => item.key === selectedKey.value));
@@ -84,6 +91,11 @@
     else openImport(module.url, component);
   }
 
+  watch(canManage, () => {
+    isModalOpen.value = false;
+    closeDetails();
+    reset();
+  });
   watch(selected, row => { if (!row && selectedKey.value) closeDetails(); });
   watch(message, value => { if (value && drawer.value?.open) drawer.value.scrollTop = 0; });
   onDeactivated(closeDetails);
@@ -94,14 +106,15 @@
     <header class="module-heading">
       <div>
         <h1>UMD 模块管理</h1>
-        <p>检查模块的运行状态、预览组件，或切换服务器上启用的版本。</p>
+        <p v-if="canManage">检查模块的运行状态、预览组件，或切换服务器上启用的版本。</p>
+        <p v-else>查看当前窗口的模块和组件。你可以体验接入流程，文件仅在浏览器中预览。</p>
       </div>
       <div class="actions">
-        <button class="control" :disabled="busy" @click="loadVersions">
+        <button v-if="canManage" class="control" :disabled="busy" @click="loadVersions">
           <i class="fas fa-rotate-right" :class="{ 'fa-spin': versionsLoading }" aria-hidden="true" />刷新
         </button>
         <button class="control primary" @click="openImport()">
-          <i class="fas fa-plus" aria-hidden="true" />接入模块
+          <i class="fas" :class="canManage ? 'fa-plus' : 'fa-play'" aria-hidden="true" />{{ canManage ? '接入模块' : '体验模块接入' }}
         </button>
       </div>
     </header>
@@ -129,8 +142,8 @@
       </label>
       <select v-model="status" aria-label="模块状态" class="control">
         <option value="all">全部状态</option>
-        <option value="enabled">服务器已启用</option>
-        <option v-for="(label, state) in statusLabels" :key="state" :value="state">{{ label }}</option>
+        <option v-if="canManage" value="enabled">服务器已启用</option>
+        <option v-for="[state, label] in statuses" :key="state" :value="state">{{ label }}</option>
       </select>
       <button v-if="keyword || status !== 'all'" class="link" @click="reset">重置</button>
       <span class="result-count" role="status">{{ versionsLoading ? '正在刷新…' : '共 ' + filtered.length + ' 个模块' }}</span>
@@ -145,6 +158,7 @@
       </ul>
       <p v-else-if="versionsLoading" class="empty">正在读取模块清单…</p>
       <p v-else-if="modules.length" class="empty">没有匹配的模块，请调整搜索或筛选条件。</p>
+      <p v-else-if="!canManage" class="empty">当前窗口暂无模块。点击「体验模块接入」预览内置示例。</p>
       <p v-else class="empty">暂无模块。通过「接入模块」检查并导入 UMD 包。</p>
     </div>
 
@@ -243,7 +257,7 @@
       </div>
     </dialog>
     <UmdImportDialog
-      v-model="isModalOpen" :on-imported="loadVersions" :versions="versions"
+      v-model="isModalOpen" :can-manage="canManage" :on-imported="loadVersions" :versions="versions"
       :source-url="previewSource" :component-name="previewComponent"
     />
   </div>

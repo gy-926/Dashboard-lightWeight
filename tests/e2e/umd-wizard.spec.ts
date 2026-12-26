@@ -203,3 +203,35 @@ test('duplicate declarations, collisions with other active modules and render fa
   await dialog.getByRole('checkbox', { name: '选择 Bar' }).check();
   await expect(submit).toBeEnabled();
 });
+
+test('ordinary accounts can preview a file without requesting administrator APIs', async ({ page }) => {
+  const requests: string[] = [];
+  page.on('request', request => {
+    if (/\/dashboard-functions\/(umd-versions|import-umd)/.test(request.url())) requests.push(request.url());
+  });
+  await page.route('**/api/auth/refresh', route => route.fulfill({ json: {
+    status: 200, Results: {
+      accessToken: 'a'.repeat(43), expiresIn: 900,
+      user: { id: 'visitor', email: 'visitor@example.com', name: 'Visitor', role: 'user' },
+    },
+  }}));
+  await page.goto('/#/umd-management');
+  const center = page.locator('.module-center');
+  await center.getByRole('button', {name: '体验模块接入'}).click();
+  await expect(center.getByRole('alert')).toHaveCount(0);
+  await expect(center.getByText('服务器已启用')).toHaveCount(0);
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('input[type=file]').setInputFiles({
+    name: 'local.umd.js', mimeType: 'text/javascript', buffer: Buffer.from(sample),
+  });
+  await expect(dialog.getByText(/不会查询或更改服务器版本/)).toBeVisible();
+  await dialog.getByRole('button', {name:'下一步，预览组件'}).click();
+  await expect(dialog.locator('iframe').contentFrame().getByText('Clicks 0')).toBeVisible();
+  await expect(dialog.getByRole('button', {name:'确认接入'})).toHaveCount(0);
+  await dialog.getByRole('button', {name:'完成演示'}).click();
+  await expect(dialog.getByText(/未写入服务器/)).toBeVisible();
+  await expect(dialog.getByRole('button', {name:'前往菜单配置'})).toHaveCount(0);
+  await dialog.getByRole('button', {name:'查看运行示例'}).click();
+  await expect(page).toHaveURL(/#\/umd-showcase$/);
+  expect(requests).toEqual([]);
+});

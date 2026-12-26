@@ -70,6 +70,7 @@ export function useUmdAnalysis(open: Ref<boolean>, props: WizardProps) {
   let timer: number | undefined;
   let request = 0;
   const example = computed(() => source.value === 'example');
+  const previewOnly = computed(() => example.value || !props.canManage);
   const installed = computed(() => source.value === 'installed');
   const available = computed(() => lib.value?.components.filter(item => item.available) ?? []);
   const dependencies = computed(() => lib.value ? checkDependencies(lib.value, externals.value) : []);
@@ -100,7 +101,7 @@ export function useUmdAnalysis(open: Ref<boolean>, props: WizardProps) {
   });
   const canFinish = computed(() => !installed.value && !busy.value && !conflict.value
     && selected.value.length > 0 && selected.value.length <= 100
-    && previewStatus.value === 'ready' && (example.value || confirmed.value) && step.value === 3);
+    && previewStatus.value === 'ready' && (previewOnly.value || confirmed.value) && step.value === 3);
 
   function dispose() {
     generation++;
@@ -168,7 +169,7 @@ export function useUmdAnalysis(open: Ref<boolean>, props: WizardProps) {
         version.value = String(info.manifest.version ?? '').trim();
         active.value = (installed.value && props.componentName) || (example.value && 'HostInteractionDemo')
           || available.value[0]?.name || '';
-        if (example.value) selected.value = available.value.map(item => item.name);
+        if (previewOnly.value && !installed.value) selected.value = available.value.map(item => item.name);
         busy.value = false;
         if (installed.value) preview(active.value);
         else step.value = 2;
@@ -225,7 +226,7 @@ export function useUmdAnalysis(open: Ref<boolean>, props: WizardProps) {
     busy.value = true;
     error.value = '';
     try {
-      if (example.value) {
+      if (previewOnly.value) {
         imported.value = components.length;
       } else {
         const result = await importUmdPackage({
@@ -240,7 +241,7 @@ export function useUmdAnalysis(open: Ref<boolean>, props: WizardProps) {
       }
       dispose();
       step.value = 4;
-      if (!example.value) {
+      if (!previewOnly.value) {
         const finished = generation;
         try {
           await props.onImported();
@@ -264,7 +265,7 @@ export function useUmdAnalysis(open: Ref<boolean>, props: WizardProps) {
   onUnmounted(dispose);
 
   return {
-    step, example, installed, remoteUrl, error, busy, file, lib, moduleKey, version, selected,
+    step, example, previewOnly, installed, remoteUrl, error, busy, file, lib, moduleKey, version, selected,
     dependencies, active, available, confirmed, current, conflict, canFinish, imported, failedPreviews,
     sandboxDocument, frameVisible, frameLoaded, previewStatus, preview, analyze, reset, finish,
   };
