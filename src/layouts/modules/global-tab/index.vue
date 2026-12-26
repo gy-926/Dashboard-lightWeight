@@ -1,472 +1,291 @@
 <script setup lang="ts">
-  import { computed, ref, onMounted, onUnmounted, watch, nextTick } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
-  import { useMenuStore } from '@/layouts/modules/global-menu/store';
+  import { onClickOutside, useEventListener, useResizeObserver } from '@vueuse/core';
+  import { useMenuStore } from '../global-menu/store';
   import { useKiviiOpenTab } from '@/composables/useKiviiOpenTab';
 
-  const menuStore = useMenuStore();
+  const store = useMenuStore();
   const route = useRoute();
   const router = useRouter();
   const { openPath } = useKiviiOpenTab();
+  const tabs = computed(() => store.tabsList);
+  const strip = ref<HTMLElement>();
+  const menu = ref<HTMLElement>();
+  const more = ref<HTMLButtonElement>();
+  const target = ref('');
+  const targetIndex = computed(() => tabs.value.findIndex(tab => tab.path === target.value));
+  const active = computed(() => tabs.value.some(tab => tab.path === route.path));
+  const canLeft = ref(false);
+  const canRight = ref(false);
+  const dragged = ref('');
+  const dropIndex = ref(-1);
+  const targetPinned = computed(() => store.isTabPinned(target.value));
+  const tabEls = new Map<string, HTMLElement>();
 
-  // 标签页列表 - 按添加顺序从左往右排列
-  const tabsList = computed(() => menuStore.tabsList);
-
-  // 激活的标签
-  const activeTab = computed(() => route.path);
-
-  // 容器引用
-  const containerRef = ref<HTMLElement | null>(null);
-  // 各标签 DOM 引用 map（path -> el），用于精确滚动，避免 querySelector 强制重排
-  const tabElMap = new Map<string, HTMLElement>();
   function setTabRef(el: HTMLElement | null, path: string) {
-    if (el) tabElMap.set(path, el);
-    else tabElMap.delete(path);
+    if (el) tabEls.set(path, el);
+    else tabEls.delete(path);
   }
 
-  // 箭头可见性
-  const canScrollLeft = ref(false);
-  const canScrollRight = ref(false);
-
-  function updateScrollArrows() {
-    const el = containerRef.value;
+  function updateArrows() {
+    const el = strip.value;
     if (!el) return;
-    canScrollLeft.value = el.scrollLeft > 0;
-    canScrollRight.value = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    canLeft.value = el.scrollLeft > 1;
+    canRight.value = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
   }
 
-  // 点击 / 长按箭头滚动
-  const SCROLL_STEP = 200;
-  function scrollTabs(dir: 'left' | 'right') {
-    const el = containerRef.value;
-    if (!el) return;
-    el.scrollBy({ left: dir === 'left' ? -SCROLL_STEP : SCROLL_STEP, behavior: 'smooth' });
+  function revealTab(path: string) {
+    tabEls.get(path)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    updateArrows();
   }
 
-  let pressTimer: ReturnType<typeof setInterval> | null = null;
-  function startPress(dir: 'left' | 'right') {
-    scrollTabs(dir);
-    pressTimer = setInterval(() => scrollTabs(dir), 100);
-  }
-  function stopPress() {
-    if (pressTimer) { clearInterval(pressTimer); pressTimer = null; }
-  }
-
-  // 关闭标签
-  async function closeTab(path: string, e: Event) {
-    e.stopPropagation();
-    const index = menuStore.tabsList.findIndex(t => t.path === path);
-    if (index > -1) {
-      const wasActive = path === activeTab.value;
-      await menuStore.removeTab(path);
-
-      // 如果列表为空，跳转到空白页
-      if (menuStore.tabsList.length === 0) {
-        router.push('/blank');
-        return;
-      }
-
-      // 如果关闭的是当前激活的标签，跳转到最后一个标签
-      if (wasActive) {
-        const lastTab = menuStore.tabsList[menuStore.tabsList.length - 1];
-        openPath(lastTab.path);
-      }
-    }
-  }
-
-  // 拖拽滚动相关
-  const isDragging = ref(false);
-  const startX = ref(0);
-  const scrollLeft = ref(0);
-
-  // 自动滚动到当前激活的标签
-  function scrollToActiveTab() {
-    if (!containerRef.value) return;
-
-    const activeTabEl = tabElMap.get(activeTab.value);
-    if (!activeTabEl) return;
-
-    const container = containerRef.value;
-    const tabRect = activeTabEl.getBoundingClientRect();
-    const containerRect = container.getBoundingClientRect();
-
-    // 如果当前标签在可视区域外，则滚动到可见位置
-    if (tabRect.left < containerRect.left || tabRect.right > containerRect.right) {
-      const scrollLeft = tabRect.left - containerRect.left + container.scrollLeft;
-      container.scrollTo({ left: scrollLeft, behavior: 'smooth' });
-    }
-  }
-
-  // 监听路由变化，自动滚动到当前激活的标签
-  watch(
-    () => route.path,
-    () => {
-      nextTick(() => {
-        scrollToActiveTab();
-        updateScrollArrows();
-      });
-    },
-    { immediate: true }
-  );
-
-  // 标签数量变化时更新箭头
-  watch(tabsList, () => nextTick(updateScrollArrows));
-
-  function handleMouseDown(e: MouseEvent) {
-    if (!containerRef.value) return;
-    isDragging.value = true;
-    startX.value = e.pageX;
-    scrollLeft.value = containerRef.value.scrollLeft;
-    containerRef.value.style.cursor = 'grabbing';
-    containerRef.value.style.userSelect = 'none';
-  }
-
-  function handleMouseMove(e: MouseEvent) {
-    if (!isDragging.value || !containerRef.value) return;
-    e.preventDefault();
-    const x = e.pageX;
-    const walk = (x - startX.value) * 1.5; // 拖拽速度
-    containerRef.value.scrollLeft = scrollLeft.value - walk;
-  }
-
-  function handleMouseUp() {
-    if (!containerRef.value) return;
-    isDragging.value = false;
-    containerRef.value.style.cursor = 'grab';
-    containerRef.value.style.userSelect = '';
-  }
-
-  function handleMouseLeave() {
-    if (isDragging.value) {
-      handleMouseUp();
-    }
-  }
-
-  onUnmounted(() => {
-    document.removeEventListener('mouseup', handleMouseUp);
-    document.removeEventListener('mouseleave', handleMouseLeave);
-    document.removeEventListener('click', closeMenu);
-    document.removeEventListener('mouseup', stopPress);
-    containerRef.value?.removeEventListener('scroll', updateScrollArrows);
-    stopPress();
+  useResizeObserver(strip, updateArrows);
+  // 仅在外框变宽或变窄时跟随当前标签，避免滚动箭头显隐时打断手动浏览。
+  useResizeObserver(() => strip.value?.parentElement, async () => {
+    updateArrows();
+    await nextTick();
+    revealTab(route.path);
   });
-
-  // 右键菜单相关
-  const contextMenuVisible = ref(false);
-  const contextMenuLeft = ref(0);
-  const contextMenuTop = ref(0);
-  const targetTabPath = ref('');
-
-  function handleContextMenu(e: MouseEvent, tab: any) {
-    e.preventDefault();
-    contextMenuVisible.value = true;
-    contextMenuLeft.value = e.clientX;
-    contextMenuTop.value = e.clientY;
-    targetTabPath.value = tab.path;
-  }
-
-  function closeMenu() {
-    contextMenuVisible.value = false;
-  }
-
-  // 关闭当前
-  async function handleCloseCurrent() {
-    if (targetTabPath.value) {
-      await closeTab(targetTabPath.value, new Event('click'));
-    }
+  watch(() => [route.path, ...tabs.value.map(tab => tab.path)], async () => {
     closeMenu();
-  }
+    await nextTick();
+    revealTab(route.path);
+  }, { immediate: true });
 
-  // 关闭其他
-  async function handleCloseOther() {
-    if (targetTabPath.value) {
-      await menuStore.removeOtherTabs(targetTabPath.value);
-      if (activeTab.value !== targetTabPath.value) {
-        openPath(targetTabPath.value);
-      }
-    }
+  // 原生横向滚动保留给触控，桌面按住箭头可连续滚动。
+  let hold: ReturnType<typeof setInterval> | undefined;
+  function scrollBy(distance: number) {
+    strip.value?.scrollBy({ left: distance });
+  }
+  function startHold(distance: number) {
+    stopHold();
+    scrollBy(distance);
+    hold = setInterval(() => scrollBy(distance), 180);
+  }
+  function stopHold() {
+    clearInterval(hold);
+  }
+  useEventListener(window, 'pointerup', stopHold);
+  useEventListener(window, 'blur', stopHold);
+  onBeforeUnmount(stopHold);
+
+  // 固定区与普通区独立排序，拖动不触发路由跳转或实例销毁。
+  function canMove(path: string, index: number) {
+    const destination = tabs.value[index];
+    return destination && path !== destination.path && store.isTabPinned(path) === store.isTabPinned(destination.path);
+  }
+  function startDrag(event: DragEvent, path: string) {
+    if (!event.dataTransfer) return;
     closeMenu();
+    dragged.value = path;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('application/x-hub-tab', 'move');
   }
-
-  // 关闭左侧
-  async function handleCloseLeft() {
-    if (targetTabPath.value) {
-      const targetIndex = tabsList.value.findIndex(t => t.path === targetTabPath.value);
-      const activeIndex = tabsList.value.findIndex(t => t.path === activeTab.value);
-      
-      await menuStore.removeLeftTabs(targetTabPath.value);
-      
-      // 如果激活的标签在左侧（被删除了），跳转到目标标签
-      if (activeIndex < targetIndex) {
-        openPath(targetTabPath.value);
-      }
-    }
+  function dragOver(event: DragEvent, index: number) {
+    if (!dragged.value) return;
+    const rect = strip.value?.getBoundingClientRect();
+    if (rect && event.clientX < rect.left + 24) scrollBy(-18);
+    if (rect && event.clientX > rect.right - 24) scrollBy(18);
+    dropIndex.value = canMove(dragged.value, index) ? index : -1;
+    if (dropIndex.value !== -1) event.preventDefault();
+  }
+  function endDrag() {
+    dragged.value = '';
+    dropIndex.value = -1;
+  }
+  function drop(index: number) {
+    if (dragged.value) store.moveTab(dragged.value, index);
+    endDrag();
+  }
+  function move(path: string, index: number) {
+    if (!canMove(path, index)) return;
+    store.moveTab(path, index);
     closeMenu();
+    nextTick(() => tabEls.get(path)?.querySelector('button')?.focus());
+  }
+  function closeMenu(restoreFocus = false) {
+    if (restoreFocus) tabEls.get(target.value)?.querySelector('button')?.focus();
+    target.value = '';
+  }
+  onClickOutside(menu, () => closeMenu(), { ignore: [more] });
+  useEventListener(window, 'resize', () => closeMenu());
+
+  async function openMenu(event: MouseEvent | KeyboardEvent, path: string) {
+    target.value = path;
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const context = event.type === 'contextmenu' && event instanceof MouseEvent && event.clientX > 0;
+    const left = context ? event.clientX : rect.left;
+    const top = context ? event.clientY : rect.bottom + 3;
+    await nextTick();
+    const panel = menu.value;
+    if (!panel) return;
+    panel.style.left = Math.max(8, Math.min(left, window.innerWidth - panel.offsetWidth - 8)) + 'px';
+    panel.style.top = Math.max(8, Math.min(top, window.innerHeight - panel.offsetHeight - 8)) + 'px';
+    panel.querySelector('button')?.focus({ preventScroll: true });
+  }
+  function focusAction(direction: number) {
+    const entries = Array.from(menu.value?.querySelectorAll('button:not(:disabled)') ?? []) as HTMLButtonElement[];
+    if (!entries.length) return;
+    const index = entries.indexOf(document.activeElement as HTMLButtonElement);
+    entries[(index + direction + entries.length) % entries.length]?.focus();
   }
 
-  // 关闭右侧
-  async function handleCloseRight() {
-    if (targetTabPath.value) {
-      const targetIndex = tabsList.value.findIndex(t => t.path === targetTabPath.value);
-      const activeIndex = tabsList.value.findIndex(t => t.path === activeTab.value);
-
-      await menuStore.removeRightTabs(targetTabPath.value);
-
-      // 如果激活的标签在右侧（被删除了），跳转到目标标签
-      if (activeIndex > targetIndex) {
-        openPath(targetTabPath.value);
-      }
-    }
+  type CloseAction = 'one' | 'other' | 'left' | 'right' | 'all';
+  async function closeTabs(action: CloseAction, path: string) {
     closeMenu();
-  }
-
-  // 关闭所有
-  async function handleCloseAll() {
-    await menuStore.removeAllTabs();
-    if (menuStore.tabsList.length === 0) {
-      router.push('/blank');
-    } else {
-      openPath(menuStore.tabsList[menuStore.tabsList.length - 1].path);
+    if (!tabs.value.some(tab => tab.path === path)) return;
+    if (action === 'one') await store.removeTab(path);
+    else if (action === 'other') await store.removeOtherTabs(path);
+    else if (action === 'left') await store.removeLeftTabs(path);
+    else if (action === 'right') await store.removeRightTabs(path);
+    else await store.removeAllTabs();
+    if (!tabs.value.length) {
+      await router.push('/blank');
+    } else if (action === 'other' || !active.value) {
+      const destination = tabs.value.find(tab => tab.path === path) ?? tabs.value[tabs.value.length - 1];
+      await openPath(destination.path);
     }
-    closeMenu();
   }
-
-  onMounted(() => {
-    document.addEventListener('mouseup', handleMouseUp);
-    document.addEventListener('mouseleave', handleMouseLeave);
-    document.addEventListener('click', closeMenu);
-    document.addEventListener('mouseup', stopPress);
-
-    nextTick(() => {
-      containerRef.value?.addEventListener('scroll', updateScrollArrows, { passive: true });
-      updateScrollArrows();
-    });
-  });
 </script>
 
 <template>
-  <div class="h-9 bg-white dark:bg-gray-800 flex items-center px-1 overflow-hidden relative transition-colors duration-300">
-    <!-- 左箭头 -->
+  <div class="tab-bar">
     <button
-      v-show="canScrollLeft"
-      class="scroll-arrow"
-      @mousedown.prevent="startPress('left')"
-      @mouseup="stopPress"
-      @mouseleave="stopPress"
-      @click.stop
-    >
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-        <path d="M18 17l-5-5 5-5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M11 17l-5-5 5-5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-    </button>
+      v-show="canLeft" aria-label="向左滚动标签" class="tab-tool"
+      @pointerdown.prevent="startHold(-180)" @pointerleave="stopHold" @pointercancel="stopHold"
+      @click="$event.detail === 0 && scrollBy(-180)"
+    ><i class="fas fa-angle-left" /></button>
 
-    <!-- 标签容器 - 支持横向拖拽滚动 -->
-    <div
-      ref="containerRef"
-      class="flex items-center gap-1 flex-1 overflow-x-auto overflow-y-hidden scrollbar-thin scrollbar-x cursor-grab"
-      @mousedown="handleMouseDown"
-      @mousemove="handleMouseMove"
-      @mouseup="handleMouseUp"
-      @mouseleave="handleMouseLeave"
-      style="margin-top: 10px"
-    >
+    <div ref="strip" class="tab-strip" aria-label="打开的页面" @scroll.passive="updateArrows">
       <div
-        v-for="tab in tabsList"
+        v-for="(tab, index) in tabs"
         :key="tab.path"
-        :ref="(el) => setTabRef(el as HTMLElement | null, tab.path)"
-        v-memo="[tab.path, tab.title, tab.icon, activeTab === tab.path]"
-        class="tab-item group flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm cursor-pointer whitespace-nowrap border border-transparent flex-shrink-0"
-        :class="[
-          activeTab === tab.path
-            ? 'bg-primary-bg text-primary border-primary/30 dark:bg-gray-700'
-            : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700/50 hover:border-gray-200 dark:hover:border-gray-600',
-        ]"
+        :ref="el => setTabRef(el as HTMLElement | null, tab.path)"
+        class="tab-item"
+        :class="{
+          active: tab.path === route.path, pinned: store.isTabPinned(tab.path),
+          dragging: dragged === tab.path, 'drop-target': dropIndex === index,
+        }"
+        :title="tab.title + (store.isTabDirty(tab.path) ? ' · 未保存' : '')"
+        draggable="true"
+        @dragstart="startDrag($event, tab.path)" @dragover="dragOver($event, index)"
+        @drop.prevent="drop(index)" @dragend="endDrag"
         @click="openPath(tab.path)"
-        @contextmenu="handleContextMenu($event, tab)"
+        @contextmenu.prevent="openMenu($event, tab.path)"
+        @keydown.shift.f10.prevent="openMenu($event, tab.path)"
+        @keydown.alt.left.prevent="move(tab.path, index - 1)"
+        @keydown.alt.right.prevent="move(tab.path, index + 1)"
       >
-        <i
-          v-if="tab.icon"
-          :class="[
-            'fas',
-            tab.icon,
-            'text-xs flex-shrink-0',
-            activeTab === tab.path ? 'text-primary' : 'text-gray-400 dark:text-gray-500',
-          ]"
-        />
-        <span
-          class="truncate max-w-[100px]"
-          :class="activeTab === tab.path ? 'text-primary' : ''"
-          >{{ tab.title }}</span
-        >
-        <button
-          class="w-4 h-4 rounded-full flex items-center justify-center tab-close-btn"
-          :class="[
-            activeTab === tab.path
-              ? 'opacity-100 hover:bg-gray-200 dark:hover:bg-gray-600'
-              : 'opacity-0 group-hover:opacity-100 hover:bg-gray-200 dark:hover:bg-gray-600',
-          ]"
-          @click="closeTab(tab.path, $event)"
-        >
-          <i
-            class="fas fa-times text-[12px] not-italic"
-            :class="
-              activeTab === tab.path
-                ? 'text-primary'
-                : 'text-gray-400 dark:text-gray-500'
-            "
-          />
+        <button class="tab-link" :aria-current="route.path === tab.path ? 'page' : undefined">
+          <i v-if="tab.icon" :class="['fas', tab.icon]" aria-hidden="true" />
+          <span class="truncate">{{ tab.title }}</span>
+          <span v-if="store.isTabDirty(tab.path)" class="tab-dirty" title="未保存"><span class="sr-only">未保存</span></span>
         </button>
+        <button
+          v-if="store.isTabPinned(tab.path)" class="tab-tool tab-pin-btn"
+          :aria-label="'取消固定' + tab.title" title="取消固定"
+          @click.stop="store.toggleTabPin(tab.path)"
+        ><i class="fas fa-thumbtack" /></button>
+        <button
+          v-else class="tab-tool tab-close-btn" :aria-label="'关闭' + tab.title"
+          @click.stop="closeTabs('one', tab.path)"
+        ><i class="fas fa-xmark" /></button>
       </div>
     </div>
 
-    <!-- 右箭头 -->
     <button
-      v-show="canScrollRight"
-      class="scroll-arrow"
-      @mousedown.prevent="startPress('right')"
-      @mouseup="stopPress"
-      @mouseleave="stopPress"
-      @click.stop
-    >
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-        <path d="M6 17l5-5-5-5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M13 17l5-5-5-5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-    </button>
+      v-show="canRight" aria-label="向右滚动标签" class="tab-tool"
+      @pointerdown.prevent="startHold(180)" @pointerleave="stopHold" @pointercancel="stopHold"
+      @click="$event.detail === 0 && scrollBy(180)"
+    ><i class="fas fa-angle-right" /></button>
+    <button
+      v-if="active" ref="more" class="tab-tool" aria-label="标签操作" title="标签操作"
+      :aria-expanded="Boolean(target)" @click="target ? closeMenu() : openMenu($event, route.path)"
+    ><i class="fas fa-ellipsis" /></button>
 
-    <!-- 右键菜单 -->
-    <Teleport to="body">
-      <div
-        v-if="contextMenuVisible"
-        class="fixed z-[9999] bg-white dark:bg-gray-800 shadow-lg rounded-md border border-gray-200 dark:border-gray-700 py-1 min-w-[140px]"
-        :style="{ left: `${contextMenuLeft}px`, top: `${contextMenuTop}px` }"
-        @click.stop
-      >
-        <div
-          class="px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer flex items-center gap-2"
-          @click="handleCloseCurrent"
-        >
-          <i class="fas fa-times w-4"></i>
-          <span>关闭</span>
-        </div>
-        <div
-          class="px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer flex items-center gap-2"
-          @click="handleCloseOther"
-        >
-          <i class="fas fa-arrows-alt-h w-4"></i>
-          <span>关闭其它</span>
-        </div>
-        <div
-          class="px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer flex items-center gap-2"
-          @click="handleCloseLeft"
-        >
-          <i class="fas fa-arrow-left w-4"></i>
-          <span>关闭左侧</span>
-        </div>
-        <div
-          class="px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer flex items-center gap-2"
-          @click="handleCloseRight"
-        >
-          <i class="fas fa-arrow-right w-4"></i>
-          <span>关闭右侧</span>
-        </div>
-        <div class="h-[1px] bg-gray-200 dark:bg-gray-700 my-1"></div>
-        <div
-          class="px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer flex items-center gap-2"
-          @click="handleCloseAll"
-        >
-          <i class="fas fa-minus w-4"></i>
-          <span>关闭所有</span>
-        </div>
-      </div>
-    </Teleport>
+    <div
+      v-if="targetIndex >= 0" ref="menu" class="tab-menu" role="group" aria-label="标签操作"
+      @keydown.esc.stop.prevent="closeMenu(true)"
+      @keydown.down.prevent="focusAction(1)" @keydown.up.prevent="focusAction(-1)"
+      @keydown.tab="closeMenu()"
+      @contextmenu.prevent
+    >
+      <button @click="store.toggleTabPin(target); closeMenu(true)">
+        <i class="fas fa-thumbtack" />{{ targetPinned ? '取消固定' : '固定标签' }}
+      </button>
+      <button :disabled="!canMove(target, targetIndex - 1)" @click="move(target, targetIndex - 1)">
+        <i class="fas fa-arrow-left" />向左移动
+      </button>
+      <button :disabled="!canMove(target, targetIndex + 1)" @click="move(target, targetIndex + 1)">
+        <i class="fas fa-arrow-right" />向右移动
+      </button>
+      <hr>
+      <button :disabled="targetPinned" @click="closeTabs('one', target)"><i class="fas fa-xmark" />关闭</button>
+      <button @click="closeTabs('other', target)"><i class="fas fa-arrows-left-right" />关闭其它</button>
+      <button @click="closeTabs('left', target)"><i class="fas fa-angles-left" />关闭左侧</button>
+      <button @click="closeTabs('right', target)"><i class="fas fa-angles-right" />关闭右侧</button>
+      <button @click="closeTabs('all', target)"><i class="fas fa-minus" />关闭所有</button>
+    </div>
   </div>
 </template>
 
 <style scoped>
-  .scrollbar-x {
-    scrollbar-width: thin;
-    scrollbar-color: rgba(156, 163, 175, 0.3) transparent;
-  }
-
-  .scrollbar-x::-webkit-scrollbar {
-    height: 4px;
-  }
-
-  .scrollbar-x::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  .scrollbar-x::-webkit-scrollbar-thumb {
-    background-color: rgba(156, 163, 175, 0.3);
-    border-radius: 4px;
-  }
-
-  .scrollbar-x::-webkit-scrollbar-thumb:hover {
-    background-color: rgba(156, 163, 175, 0.5);
-  }
-
-  .cursor-grab {
-    cursor: grab;
-  }
-
-  .cursor-grab:active {
-    cursor: grabbing;
-  }
-
-  /* 标签项：只过渡颜色相关属性，避免 transition-all 的全属性扫描开销 */
+  .tab-bar, .tab-strip, .tab-item, .tab-link { display: flex; align-items: center; height: 100%; }
+  .tab-bar { color: var(--hub-muted); font-size: 14px; }
+  .tab-strip { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .tab-strip::-webkit-scrollbar { display: none; }
   .tab-item {
-    transition:
-      background-color 150ms ease,
-      color 150ms ease,
-      border-color 150ms ease;
-  }
-
-  /* hover/激活时提示 GPU 提前准备合成层，离开后自动回收 */
-  .tab-item:hover,
-  .tab-item.active {
-    will-change: background-color, color;
-  }
-
-  /* 关闭按钮只过渡 opacity */
-  .tab-close-btn {
-    transition: opacity 120ms ease, background-color 120ms ease;
-  }
-
-  /* 左右滚动箭头 */
-  .scroll-arrow {
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 6px;
-    color: #6b7280;
-    background: transparent;
-    border: none;
-    cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
+    position: relative;
+    flex: none;
+    padding-inline: 12px 5px;
+    border-block: 2px solid transparent;
+    white-space: nowrap;
+    cursor: grab;
     user-select: none;
-    -webkit-user-select: none;
   }
-
-  .scroll-arrow:hover {
-    background-color: rgba(107, 114, 128, 0.12);
-    color: #374151;
+  .tab-link { gap: 7px; max-width: 165px; cursor: inherit; }
+  .tab-link i, .tab-tool i { font-size: 12px; }
+  .tab-item.active { color: var(--hub-accent); font-weight: 600; border-bottom-color: currentColor; }
+  .tab-item:hover { color: var(--hub-ink); background: var(--hub-frame); }
+  .tab-item.dragging { opacity: .55; }
+  .tab-item.drop-target { background: var(--hub-active); outline: 1px dashed var(--hub-accent); outline-offset: -2px; }
+  .tab-bar button:focus-visible { outline-offset: -2px; }
+  .tab-dirty { width: 7px; height: 7px; flex: none; border-radius: 50%; background: #dd750d; }
+  .tab-tool {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    flex: none;
+    border-radius: 6px;
+    color: var(--hub-muted);
   }
-
-  .scroll-arrow:active {
-    background-color: rgba(107, 114, 128, 0.2);
+  .tab-item .tab-tool { width: 24px; height: 24px; margin-left: 4px; }
+  .tab-tool:hover { background: var(--hub-active); color: var(--hub-ink); }
+  .tab-pin-btn i { font-size: 11px; transform: rotate(32deg); }
+  .tab-menu {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 510;
+    width: 156px;
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+    padding: 4px;
+    background: var(--hub-paper);
+    color: var(--hub-ink);
+    border: 1px solid var(--hub-border);
+    border-radius: 8px;
+    box-shadow: 0 6px 24px rgb(0 0 0 / 10%);
   }
-
-  :global(.dark) .scroll-arrow {
-    color: #9ca3af;
-  }
-
-  :global(.dark) .scroll-arrow:hover {
-    background-color: rgba(156, 163, 175, 0.15);
-    color: #e5e7eb;
+  .tab-menu button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 34px; padding-inline: 12px; border-radius: 4px; }
+  .tab-menu i { width: 14px; color: var(--hub-muted); font-size: 12px; }
+  .tab-menu button:hover:not(:disabled) { background: var(--hub-active); }
+  .tab-menu hr { margin: 4px; border-color: var(--hub-border); }
+  .tab-menu button:disabled { opacity: .5; cursor: not-allowed; }
+  @media (pointer: coarse) {
+    .tab-item .tab-tool, .tab-tool { width: 36px; height: 36px; }
+    .tab-menu button { min-height: 44px; }
   }
 </style>

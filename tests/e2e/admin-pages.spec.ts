@@ -1,69 +1,9 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-async function mockApi(page: Page) {
-  await page.route(
-    url => url.pathname.startsWith('/api/'),
-    async route => {
-      const path = new URL(route.request().url()).pathname;
-      let result: unknown = null;
-      if (path === '/api/auth/refresh' || path === '/api/auth/login')
-        result = {
-          accessToken: 'a'.repeat(43),
-          expiresIn: 900,
-          user: { id: 'admin', email: 'admin@example.com', name: 'Admin', role: 'super_admin' },
-        };
-      else if (path.endsWith('/me/roles'))
-        result = [{ kvid: 'admin', code: 'admin', name: '管理员' }];
-      else if (path.endsWith('/menus/runtime'))
-        result = {
-          MenuRoot: { Kvid: 'root', Title: 'Workspace' },
-          MenusMain: { Results: [], Total: 0 },
-        };
-      else if (path.endsWith('/admin/menu-config'))
-        result = {
-          roots: [
-            {
-              kvid: 'root',
-              title: '工作台',
-              display_name: '工作台',
-              internal_code: 'umdDashboard',
-              parameters: {},
-            },
-          ],
-          menus: [
-            {
-              kvid: 'page',
-              parent_kvid: null,
-              menu_root_kvid: 'root',
-              title: '示例页面',
-              display_name: '示例页面',
-              type: 'Page',
-              sort_order: 0,
-              function_kvid: 'feature',
-              parameters: {},
-              is_active: true,
-            },
-          ],
-          functions: [{ kvid: 'feature', title: '功能', handler: '/demo', is_active: true }],
-        };
-      else if (path.endsWith('/admin/permissions'))
-        result = {
-          roles: [],
-          roleFunctions: [],
-          userRoles: [],
-          users: [],
-          departments: [],
-          departmentFunctions: [],
-        };
-      else if (path.endsWith('/umd-versions') || path === '/api/dashboard-functions') result = [];
-      else if (route.request().method() !== 'GET') result = route.request().postDataJSON();
-      await route.fulfill({ json: { status: 200, message: 'success', Results: result } });
-    }
-  );
-}
+import { mockApi } from './mock-api';
 
 test.beforeEach(async ({ page }) => mockApi(page));
 
@@ -83,9 +23,45 @@ test('menu editor retains its shared state and blocks deletion of a root with pa
 
 test('home renders the runtime overview and interactive previews', async ({ page }) => {
   await page.goto('/#/home');
+  await expect(page.getByRole('heading', { name: '多标签页面保活' })).toBeVisible();
+  await page.locator('.home-guide summary').click();
   await expect(page.getByRole('heading', { name: '一次远程模块如何进入工作台' })).toBeVisible();
+  const manifest = page.getByRole('button', { name: '读取组件清单' });
+  await manifest.click();
+  await expect(manifest).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.flow-detail code')).toHaveText('manifest.componentsDetailed');
+  await expect(page.locator('.runtime-summary')).toContainText('RuntimeOverview');
   await page.getByRole('button', { name: /业务运营中心/ }).click();
   await expect(page.locator('.dashboard-preview-heading code')).toHaveText('operationsDashboard');
+});
+
+test('narrow navigation opens over the workspace without changing the saved layout', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('kivii-theme', JSON.stringify({ layout: 'mix' })));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/entry/umdDashboard#/home');
+  const home = page.locator('.hub-home');
+  await expect(home).toBeVisible();
+  for (const width of [320, 390, 768]) {
+    await page.setViewportSize({ width, height: 844 });
+    const size = await home.evaluate(el => ({ width: el.clientWidth, full: el.scrollWidth }));
+    expect(size.width).toBeGreaterThanOrEqual(width - 48);
+    expect(size.full).toBe(size.width);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  const menu = page.getByRole('button', { name: '打开导航' });
+  const drawer = page.getByRole('dialog', { name: '工作台导航' });
+  await menu.click();
+  await expect(drawer).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(drawer).not.toBeVisible();
+  await expect(menu).toBeFocused();
+  await menu.click();
+  await drawer.getByRole('button', { name: 'UMD 运行示例' }).click();
+  await expect(drawer).not.toBeVisible();
+  await expect(page).toHaveURL(/#\/umd-showcase$/);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(menu).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('kivii-theme')!).layout)).toBe('mix');
 });
 
 test('header and theme drawer keep dark mode synchronized across edits and reopening', async ({ page }) => {
@@ -194,7 +170,7 @@ test('password change disables repeat submission and clears its redirect when le
   await page.getByPlaceholder('请输入邮箱').fill('admin@example.com');
   await page.getByPlaceholder('请输入密码').fill('admin@123456');
   await page.locator('button[type="submit"]').click();
-  await expect(page.locator('.showcase-page')).toBeVisible();
+  await expect(page.getByRole('heading', { name: '多标签页面保活' })).toBeVisible();
   // Poll beyond the previous timer deadline; a stale callback would return to login.
   await expect(async () => {
     await page.waitForTimeout(2200);
@@ -329,7 +305,7 @@ test('unknown SPA routes render 404 and allow navigation back to home', async ({
   });
 
   await page.goto('/#/home');
-  const home = page.getByRole('heading', { name: '一次远程模块如何进入工作台' });
+  const home = page.getByRole('heading', { name: '多标签页面保活' });
   await expect(home).toBeVisible();
   for (const path of ['/missing-page/nested', '/404']) {
     await page.evaluate(path => { window.location.hash = `#${path}`; }, path);
@@ -349,14 +325,14 @@ test('404 remains available after logout and login rebuild the dynamic routes', 
   });
 
   await page.goto('/#/home');
-  await expect(page.getByRole('heading', { name: '一次远程模块如何进入工作台' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '多标签页面保活' })).toBeVisible();
   await page.getByRole('button', { name: 'Admin' }).hover();
   await page.getByText('退出登录', { exact: true }).click();
   await expect(page).toHaveURL(/#\/login$/);
   await page.getByPlaceholder('请输入邮箱').fill('admin@example.com');
   await page.getByPlaceholder('请输入密码').fill('admin@123456');
   await page.locator('.login-form button[type="submit"]').click();
-  await expect(page.getByRole('heading', { name: '一次远程模块如何进入工作台' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '多标签页面保活' })).toBeVisible();
   await page.evaluate(() => { window.location.hash = '#/missing-after-login'; });
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   await expect(page).toHaveURL(/#\/404$/);

@@ -79,7 +79,7 @@ function isAllSelected(lib: any): boolean {
   <div class="space-y-6">
     <!-- 页头 -->
     <div class="flex items-center justify-between">
-      <h1 class="text-2xl font-bold text-gray-800 dark:text-white">UMD组件菜单配置</h1>
+      <h1 class="text-2xl font-bold text-gray-800 dark:text-white">UMD 菜单配置</h1>
       <div class="flex items-center gap-3">
         <span class="text-sm text-gray-500 bg-gray-100 dark:bg-gray-700 px-3 py-1 rounded-full">
           共 {{ umdLibraries.length }} 个库

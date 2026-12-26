@@ -1,6 +1,7 @@
 <script setup lang="ts">
   import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
   import { useRoute } from 'vue-router';
+  import { useWorkspaceActivity } from '@/store/modules/workspace-activity';
   import { useMenuStore } from '@/layouts/modules/global-menu/store';
   import { useTeleportManager } from '@/store/modules/teleport-manager';
   import { isDynamicPageRoute, shouldBypassRouteKeepAlive } from '@/router/page-route';
@@ -22,6 +23,7 @@
   const teleportManager = useTeleportManager();
   const route = useRoute();
   const pageHostPilot = usePageHostPilotStore();
+  useWorkspaceActivity();
   const pageHostAnchor = ref<HTMLElement | null>(null);
   let pageHostResizeObserver: ResizeObserver | null = null;
 
@@ -66,6 +68,7 @@
   });
 
   const currentViewKey = computed(() => {
+    if (route.name === 'umd-showcase' || route.name === 'runtime-lab') return route.path;
     if (currentViewRecord.value?.meta?.passthrough) {
       return String(currentViewRecord.value.name || currentViewRecord.value.path || route.fullPath);
     }
@@ -164,25 +167,29 @@
 </script>
 
 <template>
-  <main class="flex-1 flex flex-col min-h-0 bg-transparent dark:bg-transparent">
+  <main class="flex-1 flex flex-col min-h-0">
     <!-- 标签页 -->
     <div
       v-if="showTabs"
-      class="flex items-center bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-4 md:px-6 h-10 transition-colors duration-300"
+      class="flex shrink-0 items-center border-b border-[var(--hub-border)] px-2 md:px-3"
+      style="height: var(--hub-tab-height, 42px)"
     >
-      <GlobalTab
-        class="flex-1 min-w-0"
-      />
+      <GlobalTab class="flex-1 min-w-0" />
     </div>
 
     <!-- 内容区域 -->
-    <div class="relative min-h-0 flex-1 overflow-y-auto p-0">
+    <div class="workspace-scroll relative min-h-0 flex-1 overflow-y-auto p-0">
+      <!-- 稳定的挂载点让保活演示中的 iframe 在工作台切换标签时留在文档中。 -->
+      <div id="workspace-stage"></div>
       <div
         ref="pageHostAnchor"
         :class="[
+          {
+            'empty-anchor': route.name === 'runtime-lab',
+            'workspace-page': isFullWidthLayout,
+            'flex h-full flex-col': route.name === 'menu-config' || route.name === 'organization',
+          },
           'min-h-full relative',
-          route.name === 'menu-config' ? 'flex h-full w-full flex-col p-6' : isFullWidthLayout ? 'w-full px-4 md:px-6 py-6' : 'mx-auto',
-          route.name === 'organization' ? 'flex h-full flex-col' : '',
         ]"
       >
         <div v-if="pageHostPilot.loadError?.path === route.path" role="alert" class="p-6 text-center text-sm text-gray-600 dark:text-gray-300">
@@ -195,7 +202,8 @@
         >
           页面加载中...
         </div>
-        <template v-else-if="!isPilotReserved && shouldKeepAlive">
+        <!-- 仅切出当前页面，保留 KeepAlive 本身及其他标签的缓存。 -->
+        <template v-if="shouldKeepAlive">
           <router-view v-slot="{ Component }">
             <transition
               enter-active-class="tab-enter-active"
@@ -207,6 +215,7 @@
             >
               <keep-alive :include="cachedViews">
                 <component
+                  v-if="!isPilotReserved"
                   :is="wrapComponent(Component, currentViewName)"
                   :key="currentViewKey"
                 />
@@ -252,6 +261,14 @@
 </template>
 
 <style scoped>
+  .workspace-scroll { --workspace-gutter: 20px; }
+  .workspace-page { --umd-page-gutter: 0px; width: 100%; padding: 24px var(--workspace-gutter); }
+  .empty-anchor { min-height: 0; padding: 0; }
+  html[data-density="compact"] .workspace-page { padding-block: 16px; }
+  @media (prefers-reduced-motion: reduce) {
+    .workspace-scroll .tab-enter-active, .workspace-scroll .tab-leave-active { transition: none; }
+  }
+
   /*
  * 内容区标签切换过渡：纯 opacity 淡入淡出
  * - 不使用 translateY，避免 layout 触发和视觉抖动

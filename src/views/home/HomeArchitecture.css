@@ -1,94 +1,30 @@
-.showcase-page .architecture-flow {
+.hub-home .home-lab {
+  --diagram-ink: var(--hub-accent);
+  --diagram-base: var(--color-primary);
+  --diagram-guide: color-mix(in srgb, var(--hub-accent) 26%, transparent);
+  --diagram-tint: color-mix(in srgb, var(--hub-accent) 32%, var(--hub-paper));
+  --diagram-table: color-mix(in srgb, var(--color-primary) 30%, white);
+  --diagram-surface: var(--hub-paper);
+  --diagram-detail: #ed752b;
+  background: var(--home-raised);
+  border-color: transparent;
   display: grid;
-  gap: 10px;
-}
-
-.showcase-page .architecture-layer {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  border-radius: 15px;
-  padding: 26px 10px 10px;
-  background: rgba(255, 255, 255, 0.74);
-}
-
-.showcase-page .architecture-layer-runtime {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  border-color: rgba(59, 130, 246, 0.28);
-  background: rgba(239, 246, 255, 0.88);
-}
-
-.showcase-page .architecture-layer > div {
-  display: flex;
-  min-height: 52px;
+  grid-template-columns: 1.14fr 1fr;
   align-items: center;
-  justify-content: center;
-  gap: 7px;
-  border-radius: 10px;
-  font-size: 0.68rem;
-  font-weight: 800;
-  color: #475569;
-  background: white;
+  gap: 12px;
 }
-
-.showcase-page .architecture-layer-runtime > div {
-  color: #1d4ed8;
-}
-
-.showcase-page .layer-label {
-  position: absolute;
-  left: 12px;
-  top: 7px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.56rem;
-  font-weight: 900;
-  letter-spacing: 0.14em;
-  color: #94a3b8;
-}
-
-.showcase-page .architecture-connector {
-  display: flex;
-  height: 18px;
-  align-items: center;
-  justify-content: center;
-  color: #94a3b8;
-}
-
-.showcase-page .architecture-connector span {
-  width: 34px;
-  height: 1px;
-  background: #cbd5e1;
-}
-
-.showcase-page .architecture-connector i {
-  margin: 0 8px;
-  font-size: 0.55rem;
-}
-
-.showcase-page.home-dark .architecture-layer {
-  border-color: rgba(71, 85, 105, 0.7);
-  background: rgba(15, 23, 42, 0.5);
-}
-
-.showcase-page.home-dark .architecture-layer-runtime {
-  border-color: color-mix(in srgb, var(--color-primary) 42%, #334155);
-  background: color-mix(in srgb, var(--color-primary) 14%, #0f172a);
-}
-
-.showcase-page.home-dark .architecture-layer > div {
-  color: #cbd5e1;
-  background: rgba(30, 41, 59, 0.9);
-}
-
-.showcase-page.home-dark .architecture-layer-runtime > div {
-  color: color-mix(in srgb, var(--color-primary) 55%, white);
-}
-
-@media (max-width: 640px) {
-  .showcase-page .architecture-layer,
-  .showcase-page .architecture-layer-runtime {
-    grid-template-columns: 1fr;
-  }
+.hub-home .home-lab h2 { font-size: 21px; font-weight: 650; }
+.hub-home .home-lab .auth-layers { width: 100%; max-height: 212px; }
+.hub-home .home-lab p { margin: 12px 0; max-width: 23em; min-height: 3.25em; }
+.hub-home .lab-choices { display: inline-flex; padding: 3px; border-radius: 8px; background: var(--hub-paper); margin-top: 14px; }
+.hub-home .lab-choices button { padding: 5px 14px; border-radius: 6px; font-size: 13px; font-weight: 570; }
+.hub-home .lab-choices button:hover { color: var(--hub-accent); background: var(--hub-active); }
+.hub-home .lab-choices button[aria-pressed=true] { color: #fff; background: var(--color-primary); }
+.hub-home .home-lab .home-link { font-weight: 600; }
+@container (max-width: 540px) {
+  .hub-home .home-lab { position: relative; display: block; }
+  .hub-home .home-lab h2 { font-size: 18px; }
+  .hub-home .home-lab .auth-layers { position: absolute; width: 26%; bottom: 6px; right: 6px; }
+  .hub-home .home-lab p { max-width: 74%; margin-bottom: 2px; }
+  .hub-home .lab-choices button { padding: 7px 15px; }
 }

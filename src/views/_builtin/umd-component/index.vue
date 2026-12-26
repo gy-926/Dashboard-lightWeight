@@ -205,6 +205,17 @@
     display: block;
   }
 
+  /* 兼容版本库中旧的集成示例。新模板已移除 m-6 和 max-w-4xl，不命中这些规则。 */
+  .umd-component-content :deep(.vue-component-test-wrapper > div > main.m-6) {
+    margin-inline: var(--umd-page-gutter, 20px);
+    padding-inline: 0;
+    border: 0;
+  }
+
+  .umd-component-content :deep(.vue-component-test-wrapper > div > main.m-6 > .max-w-4xl) {
+    max-width: none;
+  }
+
   .umd-loading,
   .umd-not-found {
     display: flex;

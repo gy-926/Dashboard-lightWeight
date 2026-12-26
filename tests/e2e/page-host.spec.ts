@@ -268,6 +268,26 @@ test('close all destroys every hosted page through the public tab menu', async (
   await expect.poll(async () => (await diagnosticSummary(page))?.destroy).toBe(destroyBefore + 3);
 });
 
+test('loads the SFC compiler only when a remote Vue page opens', async ({ page }) => {
+  const compilerRequests: string[] = [];
+  page.on('request', request => {
+    if (/vendor-sfc-loader|vue3-sfc-loader/.test(new URL(request.url()).pathname)) {
+      compilerRequests.push(request.url());
+    }
+  });
+
+  // The initial iframe and a hosted UMD must not preload the remote SFC compiler.
+  await page.reload();
+  await expect(page.locator('#page-host-root iframe')).toHaveCount(1);
+  await page.goto(`/entry/page-host-e2e#${umdPath}`);
+  await expect(page.locator('#page-host-root #umd-draft')).toBeVisible();
+  expect(compilerRequests).toEqual([]);
+
+  await page.goto(`/entry/page-host-e2e#${vuePath}`);
+  await expect(page.locator('#page-host-root #vue-draft')).toBeVisible();
+  expect(compilerRequests.length).toBeGreaterThan(0);
+});
+
 test('keeps a remote Vue instance alive and removes its scoped resources on close', async ({
   page,
 }) => {

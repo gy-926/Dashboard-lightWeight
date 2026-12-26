@@ -1,9 +1,8 @@
 <script setup lang="ts">
   import { ref, shallowRef, computed, onMounted, onUnmounted, watch } from 'vue';
-  import * as Vue from 'vue';
+  import type { Component } from 'vue';
   import { useTeleportManager, generateComponentCacheKey } from '@/store/modules/teleport-manager';
-  import { loadModule } from 'vue3-sfc-loader';
-  import { kivii } from '@kivii.com/bridge';
+  import { loadRemoteSfc } from './remote-sfc';
 
   const props = defineProps<{
     url: string;
@@ -28,17 +27,11 @@
     shouldShowPage,
     updatePageStatus,
     debouncedRequestActivation,
-    getVueComponent,
     getVueComponentGeneration,
     isVueComponentGenerationCurrent,
-    setVueComponent,
-    hasVueComponent,
-    getVueComponentLoading,
-    setVueComponentLoading,
-    deleteVueComponentLoading,
   } = useTeleportManager();
 
-  const dynamicComponent = shallowRef<any>(null);
+  const dynamicComponent = shallowRef<Component | null>(null);
   const componentError = ref<string | null>(null);
   const isLoading = ref(true);
   let isDisposed = false;
@@ -63,120 +56,24 @@
     return `${origin}${url}`;
   });
 
-  // 内部组件映射
-  const internalComponents: Record<string, any> = {
-    // 'SampleComponent': SampleComponent,
-  };
-
-  // 加载远程组件
   async function loadRemoteComponent() {
     const key = cacheKey.value;
     const generation = getVueComponentGeneration(key);
-
-    // 检查全局缓存 - 有缓存就直接用
-    if (hasVueComponent(key)) {
-      const cached = getVueComponent(key);
-      // 缓存结构: { component: 组件定义 }
-      dynamicComponent.value = cached?.component || cached;
-      isLoading.value = false;
-      if (!props.hosted) updatePageStatus(props.pageId, 'ready');
-      emit('ready');
-      return;
-    }
-
-    // 检查是否正在加载
-    const loadingPromise = getVueComponentLoading(key);
-    if (loadingPromise) {
-      await loadingPromise;
-      if (isDisposed || !isVueComponentGenerationCurrent(key, generation)) return;
-      const cached = getVueComponent(key);
-      dynamicComponent.value = cached?.component || cached;
-      isLoading.value = false;
-      if (!props.hosted) updatePageStatus(props.pageId, 'ready');
-      emit('ready');
-      return;
-    }
+    const isCurrent = () =>
+      !isDisposed && key === cacheKey.value && isVueComponentGenerationCurrent(key, generation);
 
     isLoading.value = true;
     componentError.value = null;
-
-    // 创建加载 Promise
-    const loadPromise = (async () => {
-      const styles: HTMLStyleElement[] = [];
-      try {
-        // 检查内部组件
-        const componentName = props.url.split('/').pop()?.replace('.vue', '') || '';
-        if (internalComponents[componentName]) {
-          const comp = internalComponents[componentName];
-          setVueComponent(key, { component: comp }, generation);
-          return comp;
-        }
-
-        // 使用 vue3-sfc-loader 加载远程组件
-        const getProxyUrl = (fullUrl: string) => {
-          if (/^https?:\/\//i.test(fullUrl)) {
-            const url = new URL(fullUrl);
-            return url.pathname;
-          }
-          return fullUrl;
-        };
-
-        const options = {
-          moduleCache: { vue: Vue },
-          async getFile(url: string) {
-            const proxyUrl = getProxyUrl(url);
-            // 使用封装的 request 获取文本内容
-            const response = await kivii.request.get<string>(proxyUrl, { responseType: 'text' });
-            return response.data;
-          },
-          addStyle(textContent: string) {
-            const style = Object.assign(document.createElement('style'), { textContent });
-            const ref = document.head.getElementsByTagName('style')[0] || null;
-            document.head.insertBefore(style, ref);
-            styles.push(style);
-          },
-        };
-
-        const result = await loadModule(componentUrl.value, options);
-        // vue3-sfc-loader 可能返回 ES 模块格式（有 __esModule/default），也可能直接返回组件对象
-        const component = (result as any)?.__esModule ? (result as any).default : result;
-
-        // 验证组件是否有效（必须包含 setup、render、template 或 __vccOpts）
-        if (
-          !component ||
-          (typeof component === 'object' &&
-            !component.setup &&
-            !component.render &&
-            !component.template &&
-            !component.__vccOpts)
-        ) {
-          throw new Error(`组件加载失败，返回了无效的组件定义: ${componentUrl.value}`);
-        }
-
-        const didCache = setVueComponent(key, { component, styles }, generation);
-        if (!didCache) {
-          styles.forEach(style => style.remove());
-        }
-        return component;
-      } catch (e: any) {
-        styles.forEach(style => style.remove());
-        if (!isDisposed && isVueComponentGenerationCurrent(key, generation)) {
-          componentError.value = `加载组件失败: ${e.message}`;
-        }
-        throw e;
-      }
-    })();
-
-    setVueComponentLoading(key, loadPromise);
-
     try {
-      const component = await loadPromise;
-      if (!isDisposed && isVueComponentGenerationCurrent(key, generation)) {
-        dynamicComponent.value = component;
+      const component = await loadRemoteSfc(componentUrl.value, key);
+      if (isCurrent()) dynamicComponent.value = component;
+    } catch (error) {
+      if (isCurrent()) {
+        const message = error instanceof Error ? error.message : String(error);
+        componentError.value = `加载组件失败: ${message}`;
       }
     } finally {
-      deleteVueComponentLoading(key, loadPromise);
-      if (!isDisposed && isVueComponentGenerationCurrent(key, generation)) {
+      if (isCurrent()) {
         isLoading.value = false;
         if (!props.hosted) updatePageStatus(props.pageId, 'ready');
         emit('ready');
@@ -211,11 +108,7 @@
   });
 
   // 暴露 reload 方法
-  defineExpose({
-    reload: () => {
-      loadRemoteComponent();
-    },
-  });
+  defineExpose({ reload: loadRemoteComponent });
 </script>
 
 <template>

@@ -1,55 +1,92 @@
 <script setup lang="ts">
+  import { computed, ref } from 'vue';
   import AuthShell from './components/AuthShell.vue';
+  import PasswordField from './components/PasswordField.vue';
   import { useLoginForm } from './useLoginForm';
   import { NEW_PASSWORD_HINT } from '@/utils/password-policy';
+
   const { form, isLoading, errorMsg, isSignUp, resetHelpVisible, handleLogin, toggleMode } =
     useLoginForm();
+  const demo = { ...form };
+  const usingDemo = computed(
+    () => form.username === demo.username && form.password === demo.password
+  );
+  const passwordKey = ref(0);
+
+  function fillDemo() {
+    Object.assign(form, demo);
+    passwordKey.value++;
+    resetHelpVisible.value = false;
+    errorMsg.value = '';
+  }
+
+  function switchMode() {
+    if (isLoading.value) return;
+    toggleMode();
+    // 注册时不沿用演示凭据或已填写的登录密码。
+    Object.assign(form, isSignUp.value ? { username: '', password: '' } : demo);
+    passwordKey.value++;
+  }
 </script>
 
 <template>
-  <AuthShell :title="isSignUp ? '创建账号' : '安全登录'">
-    <form
-      @submit.prevent="handleLogin"
-      class="login-form"
-      autocomplete="off"
+  <AuthShell
+    class="auth-entry"
+    :title="isSignUp ? '创建账号' : '安全登录'"
+  >
+    <p
+      v-if="isSignUp"
+      class="auth-note"
     >
-      <p
-        v-if="resetHelpVisible"
-        role="status"
-        class="mb-4 text-sm text-slate-500"
+      使用邮箱注册工作台账号。
+    </p>
+    <p
+      v-else-if="usingDemo"
+      class="auth-note"
+    >
+      已填入公开演示账号，可直接登录体验。
+    </p>
+    <p
+      v-else
+      class="auth-note"
+    >
+      使用自己的账号登录，或
+      <button
+        type="button"
+        class="auth-link"
+        :disabled="isLoading"
+        @click="fillDemo"
       >
-        请联系管理员重置密码，当前未提供邮件重置服务。
-      </p>
-      <!-- 邮箱 -->
+        填入演示账号
+      </button>
+    </p>
+
+    <form
+      class="login-form"
+      :aria-busy="isLoading"
+      @submit.prevent="handleLogin"
+    >
       <div class="field-group">
-        <div class="field-label">邮箱地址</div>
-        <div
-          class="field-input-wrap"
-          :class="{ disabled: isLoading }"
+        <label
+          for="username"
+          class="field-label"
+          >邮箱地址</label
         >
-          <span class="field-icon">
-            <svg
-              width="16"
+        <div class="field-input-wrap">
+          <svg
+            viewBox="0 0 24 24"
+            class="field-icon"
+            aria-hidden="true"
+          >
+            <rect
+              x="2"
+              y="4"
+              width="20"
               height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-            >
-              <path
-                d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-              <polyline
-                points="22,6 12,13 2,6"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
-          </span>
+              rx="3"
+            />
+            <path d="m3 6 9 7 9-7" />
+          </svg>
           <input
             id="username"
             v-model="form.username"
@@ -57,214 +94,82 @@
             placeholder="请输入邮箱"
             :disabled="isLoading"
             autocomplete="email"
+            autocapitalize="off"
+            :spellcheck="false"
           />
         </div>
       </div>
 
-      <!-- 密码 -->
-      <div class="field-group">
-        <div class="field-label">
-          密码
-          <!-- 忘记密码链接 (仅在登录模式下显示) -->
-          <a
-            v-if="!isSignUp"
-            href="#"
-            @click.prevent="resetHelpVisible = true"
-            class="forgot-password-link"
-          >
-            忘记密码？
-          </a>
-        </div>
-        <div
-          class="field-input-wrap"
-          :class="{ disabled: isLoading }"
+      <PasswordField
+        :key="passwordKey"
+        id="password"
+        v-model="form.password"
+        label="密码"
+        :placeholder="isSignUp ? '至少 8 位，含字母、数字和符号' : '请输入密码'"
+        :disabled="isLoading"
+        :autocomplete="isSignUp ? 'new-password' : 'current-password'"
+        :hint="isSignUp ? NEW_PASSWORD_HINT : undefined"
+      >
+        <button
+          v-if="!isSignUp"
+          type="button"
+          class="auth-link forgot-password-link"
+          :aria-expanded="resetHelpVisible"
+          :disabled="isLoading"
+          @click="resetHelpVisible = !resetHelpVisible"
         >
-          <span class="field-icon">
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-            >
-              <rect
-                x="3"
-                y="11"
-                width="18"
-                height="11"
-                rx="2"
-                stroke="currentColor"
-                stroke-width="2"
-              />
-              <path
-                d="M7 11V7a5 5 0 0 1 10 0v4"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-              />
-            </svg>
-          </span>
-          <input
-            id="password"
-            v-model="form.password"
-            type="password"
-            :placeholder="isSignUp ? '至少 8 位，含字母、数字和符号' : '请输入密码'"
-            :disabled="isLoading"
-            :autocomplete="isSignUp ? 'new-password' : 'current-password'"
-          />
-        </div>
-        <div
-          v-if="isSignUp"
-          class="text-xs text-slate-500 mt-2"
-        >
-          {{ NEW_PASSWORD_HINT }}
-        </div>
-      </div>
+          忘记密码？
+        </button>
+      </PasswordField>
 
-      <!-- 错误提示 -->
-      <transition name="shake">
-        <div
-          v-if="errorMsg"
-          class="error-alert"
-        >
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-          >
-            <circle
-              cx="12"
-              cy="12"
-              r="10"
-              stroke="currentColor"
-              stroke-width="2"
-            />
-            <line
-              x1="12"
-              y1="8"
-              x2="12"
-              y2="12"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-            />
-            <line
-              x1="12"
-              y1="16"
-              x2="12.01"
-              y2="16"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-            />
-          </svg>
-          {{ errorMsg }}
-        </div>
-      </transition>
+      <p
+        v-if="resetHelpVisible"
+        role="status"
+        class="field-hint"
+      >
+        请联系管理员重置密码，当前未提供邮件重置服务。
+      </p>
+      <p
+        v-if="errorMsg"
+        role="alert"
+        class="error-alert"
+      >
+        {{ isSignUp && errorMsg === NEW_PASSWORD_HINT ? '请按上述要求设置密码。' : errorMsg }}
+      </p>
 
-      <!-- 登录/注册/重置按钮 -->
       <button
         type="submit"
         class="login-btn"
         :disabled="isLoading"
       >
-        <span
-          v-if="!isLoading"
-          class="btn-content"
-        >
+        <template v-if="isLoading">
+          <span
+            class="spinner-ring"
+            aria-hidden="true"
+          ></span>
+          {{ isSignUp ? '注册中…' : '登录中…' }}
+        </template>
+        <template v-else>
+          {{ isSignUp ? '注册' : '登录工作台' }}
           <svg
-            v-if="!isSignUp"
-            width="16"
-            height="16"
             viewBox="0 0 24 24"
-            fill="none"
+            class="field-icon"
+            aria-hidden="true"
           >
-            <path
-              d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-            />
-            <polyline
-              points="10 17 15 12 10 7"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-            <line
-              x1="15"
-              y1="12"
-              x2="3"
-              y2="12"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-            />
+            <path d="M4 12h16m-7-7 7 7-7 7" />
           </svg>
-          <svg
-            v-else
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-          >
-            <path
-              d="M16 21v-2a4 4 0 0 0-4-4H5c-1.1 0-2 .9-2 2v2"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-            />
-            <circle
-              cx="8.5"
-              cy="7"
-              r="4"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-            />
-            <line
-              x1="20"
-              y1="8"
-              x2="20"
-              y2="14"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-            />
-            <line
-              x1="23"
-              y1="11"
-              x2="17"
-              y2="11"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-            />
-          </svg>
-          {{ isSignUp ? '注 册' : '登 录' }}
-        </span>
-        <span
-          v-else
-          class="btn-spinner"
-        >
-          <span class="spinner-ring"></span>
-          {{ isSignUp ? '注册中...' : '登录中...' }}
-        </span>
+        </template>
       </button>
 
-      <!-- 切换登录/注册 -->
-      <div
-        class="toggle-mode"
-        style="text-align: center; margin-top: 16px"
-      >
-        <a
-          href="#"
-          @click.prevent="toggleMode"
-          style="color: #3b82f6; font-size: 14px; text-decoration: none"
+      <div class="toggle-mode">
+        <button
+          type="button"
+          :disabled="isLoading"
+          @click="switchMode"
         >
-          {{ isSignUp ? '已有账号？去登录' : '没有账号？去注册' }}
-        </a>
+          {{ isSignUp ? '已有账号？' : '没有账号？'
+          }}<span class="auth-link">{{ isSignUp ? '去登录' : '去注册' }}</span>
+        </button>
       </div>
     </form>
   </AuthShell>

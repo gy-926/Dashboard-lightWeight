@@ -142,6 +142,8 @@
 
   // 处理菜单选择
   async function handleSelect(item: MenuItem) {
+    closeAllKeys();
+    handleResize();
     emit('select', item);
     // 混合模式下，顶部仅展示根节点（children 已被剥除）
     // 若在原始菜单树中有子项，说明是容器节点，不导航、不加标签
@@ -149,9 +151,7 @@
       const original = menuStore.menuList.find(m => m.key === item.key);
       if (original?.children?.length) return;
     }
-    if (!hasChildren(item)) {
-      await openPath(item.path);
-    }
+    if (!hasChildren(item)) await openPath(item.path);
   }
 
   function cancelCloseTimer() {
@@ -196,12 +196,12 @@
   function isActive(item: MenuItem): boolean {
     // mix 模式下顶部显示根节点（children 已被剥除），用 startsWith 匹配子路由
     if (props.layoutMode === 'mix') {
-      return selectedKey.value.startsWith(item.path);
+      return selectedKey.value === item.path || selectedKey.value.startsWith(item.path + '/');
     }
     if (!hasChildren(item)) {
       return selectedKey.value === item.path;
     }
-    return selectedKey.value.startsWith(item.path);
+    return selectedKey.value === item.path || selectedKey.value.startsWith(item.path + '/');
   }
 
   // 显示更多菜单
@@ -263,6 +263,9 @@
 <template>
   <nav
     ref="containerRef"
+    aria-label="顶部菜单"
+    @keydown.esc="closeAllKeys(); handleResize()"
+    @focusout="!containerRef?.contains($event.relatedTarget as Node) && (closeAllKeys(), handleResize())"
     class="h-full w-full flex-shrink-0 relative"
   >
     <ul class="flex items-center h-full w-full">
@@ -301,6 +304,8 @@
           @mouseleave="handleTopLevelLeave"
         >
           <button
+            :aria-expanded="openKeys.includes(item.key)"
+            @click="handleTopLevelEnter(item.key)"
             class="h-full flex items-center gap-1.5 px-3 text-sm font-medium transition-all duration-200 border-b-2 -mb-px"
             :class="[
               openKeys.includes(item.key) || isActive(item)
@@ -364,6 +369,8 @@
                       @mouseleave="handleChildLeave(child.key)"
                     >
                       <button
+                        :aria-expanded="openKeys.includes(child.key)"
+                        @click="handleChildEnter(item.key, child.key)"
                         class="w-full flex items-center gap-3 px-4 py-2 text-sm transition-colors whitespace-nowrap text-left"
                         :class="[
                           selectedKey.startsWith(child.path)
@@ -439,6 +446,9 @@
         @mouseleave="hideMoreMenu"
       >
         <button
+          aria-label="更多菜单"
+          :aria-expanded="moreMenuVisible"
+          @click="showMoreMenu"
           class="h-full flex items-center gap-1 px-4 text-sm font-medium transition-all duration-200 border-b-2 -mb-px"
           :class="[
             moreMenuVisible
@@ -495,6 +505,8 @@
                     @mouseleave="handleMoreMenuLeave"
                   >
                     <button
+                      :aria-expanded="isMoreMenuOpen(item.key)"
+                      @click="handleMoreMenuEnter(item.key)"
                       class="w-full flex items-center gap-3 px-4 py-2 text-sm transition-colors whitespace-nowrap text-left"
                       :class="[
                         isMoreMenuOpen(item.key) || isActive(item)

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
 import { useMenuStore } from './store'
 import type { MenuItem } from './types'
@@ -53,22 +53,32 @@ function isOpen(key: string): boolean {
 function toggleOpen(key: string, e: Event) {
   e.preventDefault()
   e.stopPropagation()
+  if (props.collapsed) {
+    hoveredKey.value = null
+    subHoveredKey.value = null
+    menuStore.toggleSider()
+    menuStore.openKey(key)
+    return
+  }
   menuStore.toggleOpenKey(key)
 }
 
 async function handleSelect(item: MenuItem) {
-  emit('select', item)
-  await openPath(item.path)
+  if (await openPath(item.path)) {
+    hoveredKey.value = null
+    subHoveredKey.value = null
+    emit('select', item)
+  }
 }
 
 // 判断是否是 hover 的一级菜单
 function isHovered(key: string): boolean {
-  return hoveredKey.value === key && props.collapsed
+  return hoveredKey.value === key && !!props.collapsed
 }
 
 // 判断是否是 hover 的二级菜单
 function isSubHovered(key: string): boolean {
-  return subHoveredKey.value === key && props.collapsed
+  return subHoveredKey.value === key && !!props.collapsed
 }
 
 // 鼠标进入一级菜单 - 展开子菜单
@@ -77,15 +87,8 @@ function handleMouseEnter(key: string) {
     clearTimeout(closeTimer)
     closeTimer = null
   }
+  if (!props.collapsed) return
   hoveredKey.value = key
-  // Bug fix: 混合模式下侧边栏展示的是子菜单，key 不在 menuStore.menuList 顶层，
-  // 改为在 props.menu 中查找，避免 find 返回 undefined 导致 TypeError
-  if (props.collapsed) {
-    const item = props.menu.find(i => i.key === key)
-    if (item && hasChildren(item)) {
-      menuStore.openKey(key)
-    }
-  }
 }
 
 // 鼠标进入二级菜单 - 展开三级子菜单
@@ -99,6 +102,7 @@ function handleSubMouseEnter(key: string) {
 
 // 鼠标离开菜单区域 - 延迟关闭
 function handleMouseLeave() {
+  if (!props.collapsed) return
   if (closeTimer) {
     clearTimeout(closeTimer)
   }
@@ -106,9 +110,6 @@ function handleMouseLeave() {
     hoveredKey.value = null
     subHoveredKey.value = null
     resetDropdownPosition()
-    if (props.collapsed) {
-      menuStore.closeAllKeys()
-    }
   }, closeDelay)
 }
 
@@ -162,12 +163,12 @@ function getVerticalPosition(rect: DOMRect, minHeight = DROPDOWN_MIN_HEIGHT) {
 
 // 获取下拉菜单位置（left 对齐 aside 右边线，并限制在可视区域内）
 function updateDropdownPosition(event: MouseEvent) {
+  if (!props.collapsed) return
   const target = event.currentTarget as HTMLElement
   const rect = target.getBoundingClientRect()
   const aside = target.closest('aside')
-  const asideLeft = aside ? aside.getBoundingClientRect().left : 0
-  const siderWidth = props.collapsed ? 72 : 220
-  const left = getClampedLeft(asideLeft + siderWidth + DROPDOWN_OFFSET, ROOT_DROPDOWN_WIDTH)
+  const edge = aside?.getBoundingClientRect().right ?? rect.right
+  const left = getClampedLeft(edge + DROPDOWN_OFFSET, ROOT_DROPDOWN_WIDTH)
   const verticalPosition = getVerticalPosition(rect, 260)
 
   dropdownPosition.value = {
@@ -204,6 +205,7 @@ function resetDropdownPosition() {
   dropdownPosition.value = null
   subDropdownPosition.value = null
 }
+onBeforeUnmount(cancelCloseTimer)
 </script>
 
 <template>
@@ -219,11 +221,13 @@ function resetDropdownPosition() {
               ? 'bg-primary-bg text-primary font-medium'
               : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700/50'
           ]"
+          :aria-label="collapsed ? item.title : undefined"
+          :aria-current="selectedKey === item.path ? 'page' : undefined"
           @click="handleSelect(item)"
           @mouseenter="handleMouseEnter(item.key); updateDropdownPosition($event)"
           @mouseleave="handleMouseLeave"
         >
-          <i v-if="item.icon" :class="['fas', item.icon, 'w-5 h-5 flex-shrink-0']" />
+          <i :class="['fas', item.icon || (hasChildren(item) ? 'fa-folder' : 'fa-file-lines'), 'w-5 h-5 flex-shrink-0']" aria-hidden="true" />
           <span v-if="!collapsed" class="flex flex-col min-w-0">
             <span class="truncate">{{ item.title }}</span>
             <span v-if="item.description" class="text-xs text-gray-400 dark:text-gray-500 truncate leading-4 mt-0.5 font-normal">{{ item.description }}</span>
@@ -251,21 +255,22 @@ function resetDropdownPosition() {
 
       <!-- 有子菜单的菜单项 -->
       <li v-else class="relative">
-        <!-- 父级菜单 - 折叠时不可点击，展开时点击展开/收起 -->
+        <!-- 折叠时仍可通过键盘或点击展开分组。 -->
         <button
           class="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors"
           :class="[
             collapsed ? 'justify-center' : 'text-left',
-            selectedKey.startsWith(item.path)
+            selectedKey === item.path || selectedKey.startsWith(item.path + '/')
               ? 'bg-primary-bg text-primary font-medium'
               : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700/50'
           ]"
           :title="item.title"
-          @click="collapsed ? undefined : toggleOpen(item.key, $event)"
+          :aria-expanded="collapsed ? isHovered(item.key) : isOpen(item.key)"
+          @click="toggleOpen(item.key, $event)"
           @mouseenter="handleMouseEnter(item.key); updateDropdownPosition($event)"
           @mouseleave="handleMouseLeave"
         >
-          <i v-if="item.icon" :class="['fas', item.icon, 'w-5 h-5 flex-shrink-0']" />
+          <i :class="['fas', item.icon || (hasChildren(item) ? 'fa-folder' : 'fa-file-lines'), 'w-5 h-5 flex-shrink-0']" aria-hidden="true" />
           <template v-if="!collapsed">
             <span class="flex-1 truncate">{{ item.title }}</span>
             <i
@@ -329,7 +334,7 @@ function resetDropdownPosition() {
                   <button
                     class="w-full flex items-start gap-2 px-3 py-2 text-sm transition-colors mx-1 rounded text-left"
                     :class="[
-                      selectedKey.startsWith(child.path)
+                      selectedKey === child.path || selectedKey.startsWith(child.path + '/')
                         ? 'bg-primary-bg text-primary font-medium'
                         : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700/50'
                     ]"

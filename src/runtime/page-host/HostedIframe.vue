@@ -5,11 +5,13 @@ import type { PageDescriptor, PageDestroyReason, PageHostContext } from './types
 
 const props = defineProps<{
   src: string;
+  title?: string;
   active: boolean;
   instanceKey: string;
   descriptor: PageDescriptor;
 }>();
 
+const emit = defineEmits<{ ready: [frame: HTMLIFrameElement] }>();
 const iframeRef = ref<HTMLIFrameElement | null>(null);
 const lifecycle = provideHostedPageLifecycle(props);
 const iframeLoaded = ref(false);
@@ -41,6 +43,7 @@ function notifyIframe(
 
 function handleLoad(): void {
   iframeLoaded.value = true;
+  if (iframeRef.value) emit('ready', iframeRef.value);
   notifyIframe(lifecycle.active.value ? 'activate' : 'deactivate', lifecycle);
 }
 
@@ -62,6 +65,7 @@ onBeforeUnmount(() => {
     <iframe
       ref="iframeRef"
       :src="src"
+      :title="title"
       class="page-host-iframe"
       @load="handleLoad"
     />

@@ -4,6 +4,7 @@ import type { PageIdentityQuery } from './types';
 import type { PageDescriptor } from './types';
 import { provideHostedPageLifecycle } from './lifecycle';
 
+defineOptions({ inheritAttrs: false });
 const props = defineProps<{
   componentName: string;
   componentTag?: string;
@@ -23,6 +24,7 @@ provideHostedPageLifecycle(props);
     :data-page-host-instance="instanceKey"
   >
     <UmdComponentPage
+      v-bind="$attrs"
       :component-name="componentName"
       :component-tag="componentTag"
       :route-query="routeQuery"

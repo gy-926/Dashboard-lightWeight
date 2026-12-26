@@ -92,7 +92,9 @@ WebView 会把 `routeQuery` 通过 `URLSearchParams` 追加到 URL，并只接�
 
 ## 远程 Vue SFC
 
-远程 Vue 通过 `vue3-sfc-loader` 加载。HTTP(S) URL 会取出 pathname，再由 `@kivii.com/bridge` 的请求封装获取源码，因此部署环境需要提供相应的同源代理或后端路径。
+工作台首页、普通 iframe 和 UMD 组件不会触发远程 Vue 编译器下载。PageHost 和兼容模式共用 [remote-sfc.ts](../src/views/_builtin/iframe-page/remote-sfc.ts)，首次打开未缓存的远程 `.vue` 页面时才动态导入 `vue3-sfc-loader`。生产环境仍需部署 `vendor-sfc-loader` 分包，供远程页面按需加载。Vite 在构建期间已经编译好项目内的 Vue 页面。
+
+HTTP(S) URL 会取出 pathname，再由 `@kivii.com/bridge` 的请求封装获取源码，因此部署环境需要提供相应的同源代理或后端路径。
 
 缓存键由完整组件 URL、`backendOrigin` 和 `kvid` 组成。TeleportManager 同时维护：
 

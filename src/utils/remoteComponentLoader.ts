@@ -1,3 +1,4 @@
+import { normalizeBrandText } from './brand';
 import { withRequestTimeout } from './request-timeout';
 import type { App } from 'vue';
 import * as Vue from 'vue';
@@ -9,6 +10,10 @@ import {
   notifyUmdRegistryChanged,
 } from './umd/state';
 import { loadComponent, loadUMDComponent } from './umd/loader';
+import { demos } from './umd/showcase';
+import { beginShowcaseTrace, isShowcaseScript, showcaseTrace } from './umd/showcase-trace';
+
+export { showcaseTrace, formatDuration } from './umd/showcase-trace';
 
 // 公共 re-exports（维持现有外部导入路径不变）
 export type { RemoteLibraryInfo, ComponentConfig, Config } from './umd/types';
@@ -28,52 +33,7 @@ const loadConfig = async (configPath: string): Promise<Config> => {
   }, 'UMD 配置加载超时，请检查网络后重试');
 };
 
-// 清理 UMD 脚本执行后意外插入 <body> 的 CSS 文本节点
-const cleanupBodyCssTextNodes = (): void => {
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
-  const cssTextNodes: Text[] = [];
-  let node: Text | null;
-  while ((node = walker.nextNode() as Text | null)) {
-    const text = node.textContent?.trim() ?? '';
-    if (
-      text.length > 0 &&
-      text.includes('{') &&
-      text.includes('}') &&
-      /^[.#a-zA-Z*\[]/.test(text)
-    ) {
-      cssTextNodes.push(node);
-    }
-  }
-  for (const textNode of cssTextNodes) {
-    const style = document.createElement('style');
-    style.textContent = textNode.textContent;
-    document.head.appendChild(style);
-    textNode.parentNode?.removeChild(textNode);
-  }
-};
-
-// 将 UMD IIFE 注入的 <style> 移到 dashboard 自身 CSS 之前
-const relocateUmdStyles = (existingStyleSet: Set<Element>): void => {
-  cleanupBodyCssTextNodes();
-
-  const newStyles = Array.from(document.head.querySelectorAll('style')).filter(
-    s => !existingStyleSet.has(s)
-  );
-
-  if (newStyles.length === 0) return;
-
-  const firstAppCss =
-    document.head.querySelector('link[rel="stylesheet"]') ??
-    Array.from(existingStyleSet).find(s => s.parentNode === document.head) ??
-    null;
-
-  if (firstAppCss) {
-    for (const style of newStyles) {
-      document.head.insertBefore(style, firstAppCss);
-    }
-  }
-};
-
+const expectedNames = demos.map(demo => demo.component);
 const CSS_INJECTORS = [
   'injectStyles',
   '__inject_styles',
@@ -154,8 +114,31 @@ const registerComponent = async (app: App, config: ComponentConfig): Promise<voi
   notifyUmdRegistryChanged();
 };
 
+// A deliberate remeasurement uses a fresh request, keeping the canonical library and
+// already mounted instances. The legacy package injects an identical style on each execution.
+async function requestShowcaseAgain(url: string, attempt: number) {
+  const request = new URL(url, document.baseURI);
+  request.searchParams.set('__showcase_run', String(attempt));
+  const previousExport = (window as any).VueComponent;
+  const existing = new Set(document.head.querySelectorAll('style'));
+  const previousCss = new Set(Array.from(existing, style => style.textContent));
+  try {
+    const result = await loadUMDComponent(request.href);
+    if (previousExport && result === previousExport) throw new Error('示例脚本未重新导出组件。');
+    return result;
+  } finally {
+    for (const style of document.head.querySelectorAll('style')) {
+      if (!existing.has(style) && style.textContent?.includes('.kivii-demo-lib-wrapper') &&
+        previousCss.has(style.textContent)) style.remove();
+    }
+    for (const script of Array.from(document.scripts)) {
+      if (script.src === request.href || script.src.startsWith(request.href + '&')) script.remove();
+    }
+  }
+}
+
 // 按需加载单个 UMD 文件并注册到 app
-export const loadUmdOnDemand = async (app: App, scriptPath: string): Promise<void> => {
+export const loadUmdOnDemand = async (app: App, scriptPath: string, reload = false): Promise<void> => {
   const EXCLUDED_KEYS = new Set([
     'default',
     'install',
@@ -167,7 +150,8 @@ export const loadUmdOnDemand = async (app: App, scriptPath: string): Promise<voi
     'VueDemoComponent',
   ]);
 
-  const fallbackName =
+  const isDemo = isShowcaseScript(scriptPath);
+  const fallbackName = isDemo ? 'UMD 运行示例' :
     scriptPath
       .split('/')
       .pop()
@@ -188,14 +172,31 @@ export const loadUmdOnDemand = async (app: App, scriptPath: string): Promise<voi
     remoteLibraries.value[libraryIndex].error = undefined;
   }
 
+  const measurement = isDemo ? beginShowcaseTrace(scriptPath) : null;
   try {
-    const remoteComponent = await loadUMDComponent(scriptPath);
+    const remoteComponent = measurement && reload
+      ? await requestShowcaseAgain(scriptPath, showcaseTrace.value!.attempt)
+      : await loadUMDComponent(scriptPath);
+    measurement?.completeStage();
     if (typeof remoteComponent !== 'object' || remoteComponent === null) {
       throw new Error(`UMD 模块没有导出可注册对象: ${scriptPath}`);
     }
 
+    if (measurement) {
+      const names: unknown = remoteComponent.manifest?.components;
+      if (!Array.isArray(names) || !expectedNames.every(name => names.includes(name) && remoteComponent[name])) {
+        throw new Error('示例包的组件清单不完整，请检查 UMD 文件版本。');
+      }
+      measurement.completeStage();
+    }
+
     let registeredCount = 0;
-    if (remoteComponent.install) {
+    const prior = remoteLibraries.value[libraryIndex];
+    if (measurement && reload && prior.manifest?.version === remoteComponent.manifest?.version &&
+      expectedNames.every(name => app.component(name))) {
+      // The same module can be active in several tabs. Avoid installing its plugin twice.
+      registeredCount = prior.registeredCount ?? expectedNames.length;
+    } else if (remoteComponent.install) {
       app.use(remoteComponent);
       registeredCount =
         remoteComponent.componentsDetailed?.length ??
@@ -217,8 +218,12 @@ export const loadUmdOnDemand = async (app: App, scriptPath: string): Promise<voi
       }
     }
 
+    if (measurement && !expectedNames.every(name => app.component(name))) {
+      throw new Error('组件清单已读取，但示例未全部注册。');
+    }
     const library = remoteLibraries.value[libraryIndex];
-    library.name = remoteComponent.manifest?.zhName || remoteComponent.manifest?.libName || fallbackName;
+    const name = remoteComponent.manifest?.zhName || remoteComponent.manifest?.libName || fallbackName;
+    library.name = isDemo ? normalizeBrandText(name) : name;
     library.status = 'success';
     library.componentKeys = Object.keys(remoteComponent);
     library.registeredCount = registeredCount;
@@ -227,7 +232,9 @@ export const loadUmdOnDemand = async (app: App, scriptPath: string): Promise<voi
       remoteComponent.componentsDetailed ?? remoteComponent.manifest?.componentsDetailed;
     library.componentsMap = remoteComponent.componentsMap ?? remoteComponent.manifest?.componentsMap;
     notifyUmdRegistryChanged();
+    measurement?.completeStage();
   } catch (error) {
+    measurement?.fail(error);
     const library = remoteLibraries.value[libraryIndex];
     library.status = 'error';
     library.error = error instanceof Error ? error.message : String(error);

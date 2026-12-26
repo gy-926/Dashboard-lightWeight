@@ -7,15 +7,14 @@ declare module '*.vue' {
 }
 
 declare module 'vue3-sfc-loader' {
-  import { DefineComponent } from 'vue';
-
   interface LoadModuleOptions {
-    moduleCache: Record<string, any>;
+    moduleCache: Record<string, unknown>;
     getFile: (url: string) => Promise<string>;
     addStyle?: (textContent: string) => void;
   }
 
-  export function loadModule(url: string, options: LoadModuleOptions): Promise<DefineComponent>;
+  // 远程 SFC 可能直接导出组件，也可能返回带 default 的模块对象。
+  export function loadModule(url: string, options: LoadModuleOptions): Promise<unknown>;
 }
 
 // ── 自定义路由参数 ──────────────────────────────────────────────

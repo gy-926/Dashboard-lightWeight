@@ -1,157 +1,194 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useMenuStore } from '../global-menu/store'
-import type { MenuItem } from '../global-menu/types'
-import { useKiviiOpenTab } from '@/composables/useKiviiOpenTab'
+  import { computed, nextTick, ref, watch } from 'vue';
+  import { useRoute } from 'vue-router';
+  import { useEventListener } from '@vueuse/core';
+  import { useMenuStore } from '../global-menu/store';
+  import type { MenuItem } from '../global-menu/types';
+  import { useKiviiOpenTab } from '@/composables/useKiviiOpenTab';
 
-const menuStore = useMenuStore()
-const { openMenuItem } = useKiviiOpenTab()
+  const emit = defineEmits<{ refresh: []; settings: [] }>();
+  const route = useRoute();
+  const store = useMenuStore();
+  const { openMenuItem } = useKiviiOpenTab();
+  const dialog = ref<HTMLDialogElement>();
+  const input = ref<HTMLInputElement>();
+  const keyword = ref('');
+  const index = ref(0);
+  const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
 
-const isOpen = ref(false)
-const keyword = ref('')
-const activeIndex = ref(0)
-const inputRef = ref<HTMLInputElement | null>(null)
-
-interface SearchItem {
-  item: MenuItem
-  breadcrumb: string
-}
-
-function collectFunctions(items: MenuItem[], parents: string[] = []): SearchItem[] {
-  return items.flatMap(item => {
-    if (item.hidden) return []
-    const nextParents = [...parents, item.title]
-    if (item.children?.length) return collectFunctions(item.children, nextParents)
-    if (!item.path || item.path === '/blank' || item.key === 'blank') return []
-    return [{ item, breadcrumb: parents.join(' / ') }]
-  })
-}
-
-const functions = computed(() => collectFunctions(menuStore.menuList))
-const results = computed(() => {
-  const query = keyword.value.trim().toLocaleLowerCase()
-  if (!query) return []
-
-  const keywords = query.split(/\s+/)
-  return functions.value
-    .filter(({ item, breadcrumb }) => {
-      const searchableText = [item.title, item.path, item.key, breadcrumb]
-        .join(' ')
-        .toLocaleLowerCase()
-      return keywords.every(part => searchableText.includes(part))
-    })
-    .slice(0, 12)
-})
-
-watch([isOpen, results], () => {
-  activeIndex.value = 0
-})
-
-watch(isOpen, async open => {
-  if (!open) return
-  await nextTick()
-  inputRef.value?.focus()
-})
-
-function openSearch() {
-  isOpen.value = true
-}
-
-function closeSearch() {
-  isOpen.value = false
-  keyword.value = ''
-}
-
-async function selectResult(result: SearchItem | undefined) {
-  if (!result) return
-  const opened = await openMenuItem(result.item)
-  if (opened) closeSearch()
-}
-
-function onKeydown(event: KeyboardEvent) {
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-    event.preventDefault()
-    openSearch()
-    return
+  type Entry = {
+    title: string;
+    icon: string;
+    group: string;
+    hint?: string;
+    item?: MenuItem;
+    run?: () => void;
+  };
+  function collect(items: MenuItem[], parents: string[] = []): Entry[] {
+    return items.flatMap(item => {
+      if (item.children?.length) return collect(item.children, [...parents, item.title]);
+      return [{ item, title: item.title, icon: item.icon || 'fa-file', hint: parents.join(' / '), group: '功能' }];
+    });
   }
-  if (!isOpen.value) return
+  const pages = computed(() => collect(store.visibleMenuList));
+  const commands = computed<Entry[]>(() => {
+    const items: Entry[] = [];
+    function add(title: string, icon: string, run: () => void) {
+      items.push({ title, icon, run, group: '快捷操作' });
+    }
+    if (store.tabsList.some(tab => tab.path === route.path)) {
+      add('刷新当前页', 'fa-rotate-right', () => emit('refresh'));
+      if (store.theme.showTabs) {
+        add(store.isTabPinned(route.path) ? '取消固定当前标签' : '固定当前标签',
+          'fa-thumbtack', () => store.toggleTabPin(route.path));
+      }
+    }
+    add(store.theme.darkMode ? '切换浅色模式' : '切换暗色模式', store.theme.darkMode ? 'fa-sun' : 'fa-moon', store.toggleDarkMode);
+    add('主题设置', 'fa-palette', () => emit('settings'));
+    return items;
+  });
+  const results = computed<Entry[]>(() => {
+    const query = keyword.value.trim().toLowerCase();
+    if (!query) {
+      const recent = store.recentItems.slice(0, 5);
+      const suggestions = recent.length ? collect(recent) :
+        pages.value.filter(page => page.item?.path !== route.path).slice(0, 4);
+      return [
+        ...suggestions.map(entry => ({ ...entry, group: recent.length ? '最近访问' : '常用入口' })),
+        ...commands.value,
+      ];
+    }
+    const words = query.split(/\s+/);
+    return [...pages.value, ...commands.value].filter(entry => {
+      const text = [entry.title, entry.hint, entry.item?.path, entry.item?.key, entry.item?.description]
+        .join(' ').toLowerCase();
+      return words.every(word => text.includes(word));
+    });
+  });
 
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    closeSearch()
-  } else if (event.key === 'ArrowDown') {
-    event.preventDefault()
-    activeIndex.value = Math.min(activeIndex.value + 1, results.value.length - 1)
-  } else if (event.key === 'ArrowUp') {
-    event.preventDefault()
-    activeIndex.value = Math.max(activeIndex.value - 1, 0)
-  } else if (event.key === 'Enter') {
-    event.preventDefault()
-    void selectResult(results.value[activeIndex.value])
+  watch(results, () => {
+    index.value = 0;
+    dialog.value?.querySelector('.search-results')?.scrollTo(0, 0);
+  });
+  function open() {
+    if (document.querySelector('dialog[open]') && !dialog.value?.open) return;
+    dialog.value?.showModal();
+    input.value?.focus();
+    input.value?.select();
   }
-}
-
-onMounted(() => window.addEventListener('keydown', onKeydown))
-onUnmounted(() => window.removeEventListener('keydown', onKeydown))
+  function reset() {
+    keyword.value = '';
+    index.value = 0;
+  }
+  async function choose(entry?: Entry) {
+    if (!entry) return;
+    if (entry.item) {
+      if (await openMenuItem(entry.item)) dialog.value?.close();
+    } else {
+      dialog.value?.close();
+      entry.run?.();
+    }
+  }
+  function onKeydown(event: KeyboardEvent) {
+    if (event.isComposing || event.keyCode === 229) return;
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      open();
+    }
+    if (!dialog.value?.open || !results.value.length || event.target !== input.value) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void choose(results.value[index.value]);
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const count = results.value.length;
+      index.value = (index.value + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
+      nextTick(() => dialog.value?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }));
+    }
+  }
+  useEventListener(window, 'keydown', onKeydown);
 </script>
 
 <template>
   <button
-    class="flex items-center gap-2 rounded-lg px-2.5 py-2 text-gray-600 transition-colors hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-700/50"
-    title="搜索功能 (Ctrl/⌘ K)"
-    aria-label="搜索功能"
-    @click="openSearch"
+    class="search-trigger" title="搜索功能 (Ctrl/⌘ K)" aria-label="搜索功能"
+    aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k" @click="open"
   >
-    <i class="fas fa-search" />
-    <span class="hidden xl:inline text-sm">搜索功能</span>
-    <kbd class="hidden 2xl:inline rounded border border-gray-200 px-1 py-0.5 text-[10px] text-gray-400 dark:border-gray-600">⌘K</kbd>
+    <i class="fas fa-magnifying-glass" />
+    <span>搜索功能</span><kbd>{{ shortcut }}</kbd>
   </button>
-
-  <Teleport to="body">
-    <Transition
-      enter-active-class="transition-opacity duration-150"
-      enter-from-class="opacity-0"
-      leave-active-class="transition-opacity duration-100"
-      leave-to-class="opacity-0"
-    >
-      <div v-if="isOpen" class="fixed inset-0 z-[500] flex items-start justify-center bg-slate-900/35 px-4 pt-[12vh]" @mousedown.self="closeSearch">
-        <section class="w-full max-w-xl overflow-hidden rounded-xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-800" role="dialog" aria-modal="true" aria-label="搜索功能">
-          <div class="flex items-center gap-3 border-b border-gray-200 px-4 dark:border-gray-700">
-            <i class="fas fa-search text-gray-400" />
-            <input
-              ref="inputRef"
-              v-model="keyword"
-              class="h-14 min-w-0 flex-1 bg-transparent text-sm text-gray-800 outline-none placeholder:text-gray-400 dark:text-gray-100"
-              placeholder="搜索当前可访问的功能名称或路径"
-              autocomplete="off"
-            >
-            <button class="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-200" @click="closeSearch">ESC</button>
-          </div>
-
-          <div class="max-h-[min(55vh,480px)] overflow-y-auto p-2">
-            <button
-              v-for="(result, index) in results"
-              :key="result.item.key"
-              class="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left transition-colors"
-              :class="index === activeIndex ? 'bg-primary-bg text-primary' : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700/50'"
-              @mouseenter="activeIndex = index"
-              @click="selectResult(result)"
-            >
-              <i :class="['fas', result.item.icon || 'fa-file', 'w-4 text-center']" />
-              <span class="min-w-0 flex-1">
-                <span class="block truncate text-sm font-medium">{{ result.item.title }}</span>
-                <span v-if="result.breadcrumb" class="block truncate pt-0.5 text-xs text-gray-400">{{ result.breadcrumb }}</span>
-              </span>
-              <span class="max-w-40 truncate text-xs text-gray-400">{{ result.item.path }}</span>
-            </button>
-            <p v-if="!keyword.trim()" class="px-3 py-10 text-center text-sm text-gray-400">输入关键词以搜索可访问的功能</p>
-            <p v-else-if="results.length === 0" class="px-3 py-10 text-center text-sm text-gray-400">未找到可访问的功能</p>
-          </div>
-          <footer class="flex items-center gap-3 border-t border-gray-100 px-4 py-2 text-[11px] text-gray-400 dark:border-gray-700">
-            <span>↑ ↓ 选择</span><span>Enter 打开</span><span>Esc 关闭</span>
-          </footer>
-        </section>
+  <dialog ref="dialog" class="search-dialog" aria-label="搜索功能" @click.self="dialog?.close()" @close="reset">
+    <div class="search-panel">
+      <div class="search-field">
+        <i class="fas fa-magnifying-glass" />
+        <input
+          ref="input" v-model="keyword" role="combobox" aria-label="搜索功能或快捷操作"
+          aria-autocomplete="list" aria-controls="hub-results" aria-expanded="true"
+          :aria-activedescendant="results.length ? 'hub-result-' + index : undefined"
+          placeholder="搜索功能、路径或快捷操作" autocomplete="off" autofocus
+        />
+        <button class="search-dismiss" aria-label="关闭搜索" @click="dialog?.close()"><i class="fas fa-xmark" /></button>
       </div>
-    </Transition>
-  </Teleport>
+      <div id="hub-results" class="search-results" role="listbox" aria-label="搜索结果">
+        <template v-for="(entry, i) in results" :key="entry.item?.path || entry.title">
+          <div v-if="entry.group !== results[i - 1]?.group" class="search-group" role="presentation">
+            {{ entry.group }}
+          </div>
+          <button
+            :id="'hub-result-' + i" role="option" :aria-selected="index === i"
+            class="search-result" tabindex="-1" @pointermove="index = i"
+            @mousedown.prevent @click="choose(entry)"
+          >
+            <i :class="['fas', entry.icon]" />
+            <span class="truncate">{{ entry.title }}</span>
+            <span v-if="entry.item" class="search-path truncate">{{ entry.hint || entry.item.path }}</span>
+            <i v-else class="fas fa-arrow-right" />
+          </button>
+        </template>
+        <p v-if="!results.length" class="search-empty" role="status">没有匹配的功能或操作</p>
+      </div>
+      <footer><span>↑ ↓ 选择</span><span>Enter 打开</span><span>Esc 关闭</span></footer>
+    </div>
+  </dialog>
 </template>
+
+<style scoped>
+  .search-trigger { display: flex; align-items: center; gap: 9px; padding: 0 8px; }
+  .search-trigger span { font-size: 14px; }
+  .search-trigger kbd { font: inherit; font-size: 12px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--hub-border); }
+  .search-dialog {
+    margin: min(12dvh, 100px) auto 0;
+    padding: 0;
+    width: min(560px, calc(100vw - 24px));
+    max-width: none;
+    max-height: 80dvh;
+    border-radius: 12px;
+    background: var(--hub-paper);
+    color: var(--hub-ink);
+    font-size: 14px;
+  }
+  .search-dialog::backdrop { background: rgb(15 20 34 / 35%); }
+  .search-panel { display: flex; flex-direction: column; max-height: 80dvh; }
+  .search-field { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--hub-border); padding: 6px 8px 6px 20px; }
+  .search-field input { flex: 1; min-width: 0; height: 44px; outline: none; background: transparent; font-size: 16px; }
+  .search-field input::placeholder, .search-field i, .search-path, .search-result i, .search-group, .search-empty, footer { color: var(--hub-muted); }
+  .search-dismiss { width: 44px; height: 44px; }
+  .search-results { padding: 0 8px 10px; overflow-y: auto; overscroll-behavior: contain; }
+  .search-group { padding: 14px 12px 5px; font-size: 13px; }
+  .search-result { display: flex; align-items: center; gap: 12px; width: 100%; padding: 0 12px; height: 42px; border-radius: 6px; }
+  .search-result > i { width: 16px; }
+  .search-result > :last-child { margin-left: auto; max-width: 42%; font-size: 13px; }
+  .search-result[aria-selected="true"] { background: var(--hub-active); }
+  .search-result[aria-selected="true"] i { color: var(--hub-accent); }
+  .search-empty { text-align: center; padding: 36px 12px; }
+  footer { display: flex; gap: 20px; padding: 12px 20px; font-size: 12px; border-top: 1px solid var(--hub-border); }
+  @media (max-width: 1199px) {
+    .search-trigger span, .search-trigger kbd { display: none; }
+  }
+  @media (max-width: 959px) {
+    .search-dialog { margin-top: 12px; }
+    .search-dialog, .search-panel { max-height: calc(100dvh - 24px); }
+    .search-result { height: 46px; }
+    footer { display: none; }
+  }
+</style>

@@ -1,0 +1,199 @@
+.demo-view {
+  --accent: var(--hub-accent, #002fa7);
+  --tint: color-mix(in srgb, var(--accent) 6%, var(--hub-paper));
+  --control: color-mix(in srgb, var(--hub-muted) 36%, var(--hub-paper));
+  --error: #ab252e;
+  color: var(--hub-ink);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.showcase-dark .demo-view { --error: #ffa9a9; color-scheme: dark; }
+.demo-view :deep(:is(button,input,select,tr):focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Scope the bundled demo's utility classes to this host view only. */
+.showcase-dark .demo-view :deep(.kivii-demo-lib-wrapper > .dark) { background: transparent; }
+.demo-view :deep(.kivii-demo-lib-wrapper section) {
+  color: var(--hub-ink);
+  background: transparent;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  box-shadow: none; /* Remove the remote panel shadow. taste-skill-ignore */
+}
+.demo-view :deep(section > div:first-child) {
+  color: inherit;
+  padding: 0;
+  background: none !important; /* The overview supplies an inline background. */
+  border: 0;
+  overflow: visible;
+}
+.demo-view :deep(section > div:first-child > .absolute),
+.demo-view :deep(section > div:first-child .uppercase) { display: none; }
+.demo-view :deep(section > div:first-child h2) {
+  font-size: 20px;
+  line-height: 1.4;
+  letter-spacing: normal;
+  font-weight: 600;
+  margin: 0;
+}
+.demo-view :deep(section > div:first-child p) { max-width: none; margin-top: 4px; }
+.demo-view :deep(section :is(p,small,label,.text-slate-400,.text-slate-500,.text-slate-600)) {
+  color: var(--hub-muted);
+}
+.demo-view :deep(section strong) { color: var(--hub-ink); font-weight: 600; }
+.demo-view :deep(section > div:first-child :is(.text-center:not(.grid), .grid > div)) {
+  background: transparent;
+  border: 0;
+  padding: 0 10px;
+  backdrop-filter: none; /* Remove the remote header blur. taste-skill-ignore */
+}
+.demo-view :deep(section > div:first-child .text-center strong) {
+  font-size: 22px;
+  line-height: 1.25;
+  color: var(--accent);
+}
+.demo-view :deep(section > div:first-child .text-center span) {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--hub-muted);
+  white-space: nowrap;
+}
+.demo-view :deep(section > div + div) { padding: 0; margin-top: 22px; }
+.demo-view :deep(.kivii-demo-lib-wrapper section :is(input,select)) {
+  min-width: 0;
+  min-height: 40px;
+  border-radius: 8px;
+  background: var(--hub-paper);
+  border-color: var(--control);
+  color: var(--hub-ink);
+}
+.demo-view :deep(section input::placeholder) { color: var(--hub-muted); }
+.demo-view :deep(section button) { border-radius: 8px; font-weight: 500; }
+.demo-view :deep(section button.bg-slate-900),
+.interaction :deep(section input + button) {
+  background: var(--accent);
+  color: var(--hub-paper);
+  min-height: 40px;
+}
+.demo-view :deep(section button:disabled) { opacity: .52; cursor: not-allowed; }
+.demo-view :deep(section button:enabled:hover) { filter: brightness(.93); }
+.showcase-dark .interaction :deep(section .space-y-3 > button) { border-color: var(--control); }
+
+/* The host measures actual loading in place of the static four-step explainer. */
+.overview :deep(.kivii-demo-lib-wrapper section > div:first-child),
+.overview :deep(section .grid:has(button.group)) { display: none; }
+.overview :deep(section > div + div) { margin-top: 10px; }
+.overview :deep(section .mt-5.flex) {
+  background: var(--tint);
+  padding: 14px 18px;
+  border: 0;
+  margin-top: 0;
+  border-radius: 8px;
+}
+.overview :deep(section .mt-5.flex .h-10) { display: none; }
+
+/* Host messages and activity log. */
+.interaction :deep(section .space-y-3 > *) {
+  background: transparent;
+  color: inherit;
+  border-color: var(--hub-border);
+}
+.interaction :deep(section .space-y-3 > div) { padding: 0; border: 0; }
+.interaction :deep(section .space-y-3 > button:hover) { background: var(--tint); filter: none; }
+.interaction :deep(section .space-y-3 .h-10),
+.interaction :deep(section .overflow-auto .h-7) { background: transparent; color: var(--accent); width: 20px; }
+.interaction :deep(section .grid > .overflow-hidden) {
+  background: var(--hub-frame);
+  border: 0;
+  border-radius: 8px;
+}
+.interaction :deep(section .grid > .overflow-hidden > div) { background: none; }
+.interaction :deep(section .grid > .overflow-hidden .uppercase) {
+  color: var(--hub-ink);
+  text-transform: none;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+.interaction :deep(section .text-emerald-500) { color: var(--accent); }
+.interaction :deep(section .overflow-auto) { padding: 0 8px 8px; }
+.interaction :deep(section .overflow-auto > div:hover) { background: var(--hub-paper); }
+.interaction :deep(section .truncate) { white-space: normal; }
+
+/* Workspace example. */
+.workspace :deep(section .overflow-x-auto) { border: 0; border-radius: 0; margin-top: 12px; }
+.workspace :deep(section table) { min-width: 0; }
+.workspace :deep(.kivii-demo-lib-wrapper section thead) {
+  background: none;
+  color: var(--hub-muted);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.workspace :deep(section :is(th,td)) { padding: 8px 12px; font-weight: 500; }
+.workspace :deep(section thead tr) { border-bottom: 1px solid var(--hub-border); }
+.workspace :deep(section tbody tr:not([hidden]) + tr:not([hidden])) { border-top: 1px solid var(--hub-border); }
+.workspace :deep(section tbody tr:is(:hover,.bg-blue-50)) { background: var(--tint); }
+.workspace :deep(section td small) { font-size: 12px; }
+.workspace :deep(section td .h-8),
+.workspace :deep(section td:nth-child(2) span) {
+  color: var(--hub-muted);
+  background: none;
+  font-weight: 500;
+  width: auto;
+  padding: 0;
+}
+.workspace :deep(section td .text-emerald-600) { color: var(--accent); }
+.workspace :deep(section td .text-amber-600) { color: var(--hub-muted); }
+.workspace :deep(section td .text-rose-600) { color: var(--error); }
+
+@container (max-width: 750px) {
+  .demo-view :deep(section > div:first-child.flex),
+  .overview :deep(section .mt-5.flex) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .demo-view :deep(section > div:first-child :is(.text-center:not(.grid), .grid > div)) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0;
+  }
+  .demo-view :deep(section > div:first-child .grid) { display: flex; gap: 10px; flex-wrap: wrap; }
+  .demo-view :deep(section > div:first-child .text-center strong) { font-size: 18px; }
+  .demo-view :deep(section > div:first-child .text-center span) { font-size: 11px; }
+  .workspace :deep(section table), .workspace :deep(section tbody) { display: block; }
+  .workspace :deep(section thead) { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .workspace :deep(section tbody tr) {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    align-items: center;
+    column-gap: 10px;
+    padding-block: 10px;
+  }
+  .workspace :deep(section td) { padding: 0; font-size: 12px; }
+  .workspace :deep(section td:first-child) { grid-column: 1 / 3; font-size: 14px; }
+  .workspace :deep(section td:first-child .h-8) { display: none; }
+  .workspace :deep(section td:first-child strong) { display: inline; }
+  .workspace :deep(section td:first-child small) { margin-left: 8px; }
+  .workspace :deep(section td:first-child .flex) { line-height: 1.45; }
+  .workspace :deep(section td:nth-child(3)) { grid-column: 3; grid-row: 1; }
+  .workspace :deep(section td:last-child) { text-align: right; }
+}
+
+@container (max-width: 620px) {
+  .workspace :deep(section td:first-child strong) { display: block; }
+  .workspace :deep(section td:first-child small) { margin-left: 0; }
+  .workspace :deep(section tbody tr) { row-gap: 3px; }
+  .workspace :deep(section td:nth-child(3)) { align-self: start; }
+  .demo-view :deep(section :is(input,select,button)) { min-height: 44px; }
+  .demo-view :deep(section > div:first-child h2) { font-size: 17px; }
+  .overview :deep(section .mt-5.flex) { padding: 12px; }
+  .workspace :deep(section .p-5 > .flex) { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+  .workspace :deep(section label) { grid-column: 1 / -1; }
+  .interaction :deep(section .overflow-auto) { min-height: 0; }
+  .interaction :deep(section .overflow-auto .flex) { flex-wrap: wrap; gap: 4px; }
+  .interaction :deep(section .overflow-auto > div) { padding-inline: 0; }
+}

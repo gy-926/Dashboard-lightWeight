@@ -1,29 +1,16 @@
 <script setup lang="ts">
-  const emit = defineEmits<{ navigate: [path: string] }>();
-  const goTo = (path: string) => emit('navigate', path);
+  defineEmits<{ navigate: [path: string] }>();
 </script>
 
 <template>
-  <section
-    class="final-cta relative overflow-hidden rounded-[22px] px-6 py-8 text-white sm:px-9 sm:py-10"
-  >
-    <div class="final-cta-grid absolute inset-0" />
-    <div class="relative flex flex-col justify-between gap-7 lg:flex-row lg:items-center">
-      <div>
-        <p class="text-xs font-bold uppercase tracking-[0.2em] text-blue-200">亲自体验</p>
-        <h2 class="mt-2 text-2xl font-black sm:text-3xl">不要只看介绍，直接加载一个 UMD 包</h2>
-        <p class="mt-3 max-w-2xl text-sm leading-6 text-blue-100">
-          输入远程地址或选择本地 UMD 文件，查看模块信息与组件清单，再将组件注册到功能中心。
-        </p>
-      </div>
-      <button
-        class="cta-light-btn"
-        @click="goTo('/umd-management')"
-      >
-        进入模块管理
-        <i class="fas fa-arrow-right" />
-      </button>
+  <section class="home-heading home-cta">
+    <div>
+      <h2>接入自己的 UMD 包</h2>
+      <p>输入远程地址或选择本地文件，查看组件清单，再将所需的组件注册为系统功能。</p>
     </div>
+    <button class="home-action" @click="$emit('navigate', '/umd-management')">
+      进入模块管理 <i class="fas fa-arrow-right" aria-hidden="true" />
+    </button>
   </section>
 </template>
 

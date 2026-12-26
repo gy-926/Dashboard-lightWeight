@@ -40,11 +40,17 @@ export const autoRoutes: RouteRecordRaw[] = [
         },
       },
       {
+        path: 'runtime-lab',
+        name: 'runtime-lab',
+        component: () => import('../../views/runtime-lab/index.vue'),
+        meta: { title: '页面保活', icon: 'fa-layer-group' },
+      },
+      {
         path: 'umd-menu-config',
         name: 'umd-menu-config',
         component: () => import('../../views/umd-menu-config/index.vue'),
         meta: {
-          title: 'UMD组件菜单配置',
+          title: 'UMD 菜单配置',
           icon: 'fa-sliders-h',
         },
       },

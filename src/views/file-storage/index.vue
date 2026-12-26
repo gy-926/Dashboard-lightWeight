@@ -127,8 +127,8 @@ onMounted(loadFiles);
 </script>
 
 <template>
-  <main class="min-h-full bg-slate-50 p-4 text-slate-800 transition-colors dark:bg-slate-950 dark:text-slate-100 sm:p-6 lg:p-8">
-    <div class="mx-auto max-w-7xl space-y-6">
+  <main class="min-h-full bg-slate-50 px-[var(--workspace-gutter)] py-4 text-slate-800 transition-colors dark:bg-slate-950 dark:text-slate-100 sm:py-6 lg:py-8">
+    <div class="space-y-6">
       <header class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <div class="mb-2 flex items-center gap-3">

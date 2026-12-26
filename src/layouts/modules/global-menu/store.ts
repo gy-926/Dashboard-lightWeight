@@ -2,7 +2,8 @@ import { defineStore } from 'pinia';
 import { computed, onScopeDispose, ref } from 'vue';
 import type { RouteRecordRaw } from 'vue-router';
 import type { MenuItem, ThemeConfig } from './types';
-import { findMenuParents, transformRouteToMenu } from './types';
+import { findMenuParents, flattenMenu, transformRouteToMenu } from './types';
+import { useUmdMenuConfigStore } from '@/store/modules/umd-menu-config';
 import { useTeleportManager } from '@/store/modules/teleport-manager';
 import { usePageHostPilotStore } from '@/runtime/page-host/pilot-store';
 import type { PageDestroyReason } from '@/runtime/page-host/types';
@@ -12,8 +13,9 @@ const THEME_STORAGE_KEY = 'kivii-theme';
 
 const defaultTheme: ThemeConfig = {
   layout: 'side',
-  primaryColor: '#3b82f6',
+  primaryColor: '#002fa7',
   darkMode: false,
+  compact: false,
   siderWidth: 220,
   showTabs: true,
   showFooter: false,
@@ -42,6 +44,7 @@ function persistTheme(theme: ThemeConfig) {
 
 function applyTheme(theme: ThemeConfig) {
   const root = document.documentElement;
+  root.dataset.density = theme.compact ? 'compact' : 'default';
   root.style.setProperty('--ui-primary-color', theme.primaryColor);
   root.style.setProperty('--color-primary', theme.primaryColor);
   root.style.setProperty(
@@ -135,8 +138,70 @@ export const useMenuStore = defineStore('global-menu', () => {
       ? allMenuItems.value
       : allMenuItems.value.filter(item => item.key !== 'system' && item.path !== '/system')
   );
+  // 所有导航入口共用同一棵可见菜单树。隐藏组件仍可由原有运行时管理。
+  const umdConfig = useUmdMenuConfigStore();
+  function visibleItems(items: MenuItem[]): MenuItem[] {
+    const visible: MenuItem[] = [];
+    for (const item of items) {
+      const library = item.meta?.umdLibrary;
+      const component = item.meta?.umdComponent;
+      if (item.hidden || (item.meta?.requiresSuperAdmin && currentRole.value !== 'super_admin')) continue;
+      if (typeof library === 'string' && (!umdConfig.isLibVisible(library) ||
+        (typeof component === 'string' && !umdConfig.isComponentVisible(library, component)))) continue;
+      if (item.children?.length) {
+        const children = visibleItems(item.children);
+        if (children.length) visible.push({ ...item, children });
+      } else if (item.path && item.path !== '/blank') visible.push(item);
+    }
+    return visible;
+  }
+  const visibleMenuList = computed(() => visibleItems(menuList.value));
+  const pagesByPath = computed(() => new Map(
+    flattenMenu(visibleMenuList.value).filter(item => !item.children?.length).map(item => [item.path, item])
+  ));
+
+  // 仅保留本窗口、当前用户和入口的菜单路径，不保存查询参数、标题或实例状态。
+  function recentKey() {
+    const id = getCurrentUser()?.id;
+    return id ? 'hub-recent:' + location.pathname + ':' + id : '';
+  }
+  function readRecent(key: string): string[] {
+    if (!key) return [];
+    try {
+      const paths = JSON.parse(sessionStorage.getItem(key) || '[]');
+      return Array.isArray(paths) ? paths.filter(path => typeof path === 'string').slice(0, 10) : [];
+    } catch { return []; }
+  }
+  let historyKey = recentKey();
+  const recentPaths = ref(readRecent(historyKey));
+  const recentItems = computed(() => recentPaths.value.flatMap(path => {
+    const page = pagesByPath.value.get(path);
+    return page ? [page] : [];
+  }));
+  function recordVisit(path: string) {
+    if (!historyKey || path === '/home' || !pagesByPath.value.has(path) || recentPaths.value[0] === path) return;
+    recentPaths.value = [path, ...recentPaths.value.filter(previous => previous !== path)].slice(0, 10);
+    try { sessionStorage.setItem(historyKey, JSON.stringify(recentPaths.value)); } catch { /* 仅在内存记录 */ }
+  }
+  function clearRecent() {
+    recentPaths.value = [];
+    if (historyKey) {
+      try { sessionStorage.removeItem(historyKey); } catch { /* 浏览器禁用存储 */ }
+    }
+  }
+
   const tabsList = ref<MenuItem[]>([]);
-  onAuthChange(() => {
+  const pinnedPaths = ref(new Set<string>());
+  const dirtyPaths = ref(new Set<string>());
+  const unsubscribeAuth = onAuthChange(() => {
+    const key = recentKey();
+    if (key !== historyKey) {
+      clearRecent();
+      historyKey = key;
+      recentPaths.value = readRecent(key);
+      pinnedPaths.value.clear();
+      dirtyPaths.value.clear();
+    }
     currentRole.value = getCurrentUser()?.role;
     if (currentRole.value !== 'super_admin') {
       const removed = tabsList.value.filter(
@@ -146,6 +211,7 @@ export const useMenuStore = defineStore('global-menu', () => {
       removed.forEach(tab => cleanupTabCache(tab));
     }
   });
+  onScopeDispose(unsubscribeAuth);
   const openKeys = ref<string[]>([]);
   const selectedKey = ref('');
   const siderCollapsed = ref(false);
@@ -157,11 +223,11 @@ export const useMenuStore = defineStore('global-menu', () => {
   // 混合布局的顶部导航只负责切换根目录，子菜单统一由侧边栏展示。
   // 移除 children，避免 GlobalTopMenu 将根目录渲染成下拉菜单。
   const mixHeaderMenuList = computed(() =>
-    menuList.value.filter(item => !item.hidden).map(item => ({ ...item, children: [] }))
+    visibleMenuList.value.map(item => ({ ...item, children: [] }))
   );
   const mixSiderMenuList = computed(() => {
     if (!mixActiveRootKey.value) return [];
-    const root = menuList.value.find(item => item.key === mixActiveRootKey.value);
+    const root = visibleMenuList.value.find(item => item.key === mixActiveRootKey.value);
     return root?.children ?? [];
   });
 
@@ -178,6 +244,7 @@ export const useMenuStore = defineStore('global-menu', () => {
       ...theme.value,
       ...nextTheme,
     };
+    if (nextTheme.preserveHomeTab !== undefined) sortPinned();
     if (persist) persistTheme(theme.value);
     applyTheme(theme.value);
   }
@@ -256,7 +323,7 @@ export const useMenuStore = defineStore('global-menu', () => {
   }
 
   function addTab(item: MenuItem) {
-    if (!item?.path) return;
+    if (!item?.path || item.path === '/blank') return;
     if (
       (item.path === '/system' || item.path.startsWith('/system/')) &&
       currentRole.value !== 'super_admin'
@@ -274,67 +341,85 @@ export const useMenuStore = defineStore('global-menu', () => {
     }
 
     tabsList.value.push(cloneTab(item));
+    if (isTabPinned(item.path)) sortPinned();
   }
 
   function cleanupTabCache(tab: MenuItem, reason: PageDestroyReason = 'close') {
+    dirtyPaths.value.delete(tab.path);
+    if (reason !== 'refresh') pinnedPaths.value.delete(tab.path);
     usePageHostPilotStore().removeByPath(tab.path, reason);
     teleportManager.removeComponentCacheByPath(tab.path, getTabKvid(tab));
   }
 
-  function isProtectedHomeTab(tab: MenuItem) {
-    return theme.value.preserveHomeTab && tab.path === '/home';
+  function isTabPinned(path: string) {
+    return path === '/home' ? theme.value.preserveHomeTab : pinnedPaths.value.has(path);
+  }
+
+  function sortPinned() {
+    tabsList.value.sort((a, b) => Number(isTabPinned(b.path)) - Number(isTabPinned(a.path)));
+  }
+
+  function toggleTabPin(path: string) {
+    if (!tabsList.value.some(tab => tab.path === path)) return;
+    if (path === '/home') {
+      setTheme({ preserveHomeTab: !theme.value.preserveHomeTab });
+      return;
+    }
+    if (isTabPinned(path)) pinnedPaths.value.delete(path);
+    else pinnedPaths.value.add(path);
+    sortPinned();
+  }
+
+  function moveTab(path: string, index: number) {
+    const tabs = tabsList.value;
+    const from = tabs.findIndex(tab => tab.path === path);
+    if (from < 0 || from === index || !tabs[index] || isTabPinned(path) !== isTabPinned(tabs[index].path)) return;
+    const [tab] = tabs.splice(from, 1);
+    tabs.splice(index, 0, tab);
+  }
+
+  // 页面主动上报，禁止从 DOM 输入事件猜测业务保存状态。
+  function setTabDirty(path: string, dirty: boolean) {
+    if (!dirty) dirtyPaths.value.delete(path);
+    else if (tabsList.value.some(tab => tab.path === path)) dirtyPaths.value.add(path);
+  }
+
+  function isTabDirty(path: string) {
+    return dirtyPaths.value.has(path);
   }
 
   async function removeTab(path: string, reason: PageDestroyReason = 'close') {
-    const target = tabsList.value.find(tab => tab.path === path);
-    if (!target) return;
-    if (isProtectedHomeTab(target)) return;
-
-    tabsList.value = tabsList.value.filter(tab => tab.path !== path);
+    const index = tabsList.value.findIndex(tab => tab.path === path);
+    if (index < 0 || (isTabPinned(path) && reason !== 'refresh')) return;
+    // 刷新事务持有此数组的引用，需要原地删除以便按原索引恢复。
+    const [target] = tabsList.value.splice(index, 1);
     cleanupTabCache(target, reason);
   }
 
-  async function removeOtherTabs(targetPath: string) {
-    const removed = tabsList.value.filter(tab => {
-      if (tab.path === targetPath) return false;
-      if (isProtectedHomeTab(tab)) return false;
-      return true;
-    });
-    tabsList.value = tabsList.value.filter(tab => {
-      if (tab.path === targetPath) return true;
-      return isProtectedHomeTab(tab);
-    });
+  function removeMatchingTabs(match: (tab: MenuItem, index: number) => boolean) {
+    const removed = tabsList.value.filter((tab, index) => !isTabPinned(tab.path) && match(tab, index));
+    const paths = new Set(removed.map(tab => tab.path));
+    tabsList.value = tabsList.value.filter(tab => !paths.has(tab.path));
     removed.forEach(tab => cleanupTabCache(tab));
+  }
+
+  async function removeOtherTabs(targetPath: string) {
+    if (tabsList.value.some(tab => tab.path === targetPath))
+      removeMatchingTabs(tab => tab.path !== targetPath);
   }
 
   async function removeLeftTabs(targetPath: string) {
-    const targetIndex = tabsList.value.findIndex(tab => tab.path === targetPath);
-    if (targetIndex <= 0) return;
-
-    const removed = tabsList.value.slice(0, targetIndex).filter(tab => !isProtectedHomeTab(tab));
-    tabsList.value = [
-      ...tabsList.value.slice(0, targetIndex).filter(isProtectedHomeTab),
-      ...tabsList.value.slice(targetIndex),
-    ];
-    removed.forEach(tab => cleanupTabCache(tab));
+    const target = tabsList.value.findIndex(tab => tab.path === targetPath);
+    if (target >= 0) removeMatchingTabs((_, index) => index < target);
   }
 
   async function removeRightTabs(targetPath: string) {
-    const targetIndex = tabsList.value.findIndex(tab => tab.path === targetPath);
-    if (targetIndex === -1) return;
-
-    const removed = tabsList.value.slice(targetIndex + 1).filter(tab => !isProtectedHomeTab(tab));
-    tabsList.value = [
-      ...tabsList.value.slice(0, targetIndex + 1),
-      ...tabsList.value.slice(targetIndex + 1).filter(isProtectedHomeTab),
-    ];
-    removed.forEach(tab => cleanupTabCache(tab));
+    const target = tabsList.value.findIndex(tab => tab.path === targetPath);
+    if (target >= 0) removeMatchingTabs((_, index) => index > target);
   }
 
   async function removeAllTabs() {
-    const removed = tabsList.value.filter(tab => !isProtectedHomeTab(tab));
-    tabsList.value = tabsList.value.filter(isProtectedHomeTab);
-    removed.forEach(tab => cleanupTabCache(tab));
+    removeMatchingTabs(() => true);
   }
 
   // 关闭单个菜单 key（用于子菜单飞出层离开）
@@ -346,6 +431,9 @@ export const useMenuStore = defineStore('global-menu', () => {
   }
 
   function resetState() {
+    clearRecent();
+    pinnedPaths.value.clear();
+    dirtyPaths.value.clear();
     allMenuItems.value = [];
     tabsList.value = [];
     openKeys.value = [];
@@ -357,7 +445,16 @@ export const useMenuStore = defineStore('global-menu', () => {
 
   return {
     menuList,
+    visibleMenuList,
+    recentItems,
+    recordVisit,
+    clearRecent,
     tabsList,
+    isTabPinned,
+    toggleTabPin,
+    moveTab,
+    setTabDirty,
+    isTabDirty,
     openKeys,
     selectedKey,
     siderCollapsed,

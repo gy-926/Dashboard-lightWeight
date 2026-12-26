@@ -8,7 +8,7 @@ const currentYear = new Date().getFullYear()
     <div class="flex w-full min-w-0 items-center justify-between gap-4">
       <!-- 版权信息 -->
       <div class="min-w-0 truncate text-xs text-gray-500 dark:text-gray-400">
-        &copy; {{ currentYear }} GavinYinHub. All rights reserved.
+        &copy; {{ currentYear }} GavinYin Hub. All rights reserved.
       </div>
 
       <!-- 备案信息 -->

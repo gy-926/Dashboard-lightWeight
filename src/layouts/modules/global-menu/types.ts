@@ -50,6 +50,8 @@ export interface ThemeConfig {
   primaryColor: string
   /** 是否暗色模式 */
   darkMode: boolean
+  /** 减小桌面导航和工作区间距 */
+  compact: boolean
   /** 侧边栏宽度 */
   siderWidth: number
   /** 是否显示标签页 */
